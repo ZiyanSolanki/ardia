@@ -350,7 +350,7 @@ async function retire(native: NonNullable<typeof SyncNative>, deleteIn: (string 
 
 const docChanged = () => void (save(), publishUi(), scheduleSync(0));
 
-export const { setTypeSynced, setProfileSynced, setOpenTabsSynced, addRemoteProfile, removeRemoteProfile, removeSyncedDevice } = syncDocEdits(() => doc, docChanged);
+export const { setTypeSynced, setProfileSynced, setOpenTabsSynced, addRemoteProfile, removeRemoteProfile, removeSyncedDevice, addRemoteProfileAndWait, removeRemoteProfileAndWait } = syncDocEdits(() => doc, docChanged, () => syncWritesOpen());
 
 export const sendTargets = (profileId: string): SendTarget[] => (useSync.getState().status === "locked" ? [] : sendTargetsIn(doc, profileId));
 
