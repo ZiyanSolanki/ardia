@@ -120,11 +120,10 @@ async function readTree(engine: string, state: EngineState) {
   state.shadow = fetched;
   state.shown = null;
   adopt(engine, merged);
-  pruneGoneLooks(engine, fetched);
-  if (!edits.length) return;
+  if (!edits.length) return pruneGoneLooks(engine, (id) => !fetched.nodes.has(id));
   const sent = await sendOps(engine, edits);
   if (state.unloads !== unloads) return;
-  if (sent) confirmWritten(state, engine, merged);
+  if (sent) state.shadow = merged;
   else state.needRead = true;
 }
 
@@ -138,7 +137,7 @@ async function pushTree(engine: string, state: EngineState) {
   if (!ops.length) return;
   const unloads = state.unloads;
   const sent = await sendOps(engine, ops);
-  if (state.unloads !== unloads) return;
+  if (state.unloads !== unloads || !isCurrent(engine, state)) return;
   if (sent) confirmWritten(state, engine, desired);
   else state.needRead = true;
 }
