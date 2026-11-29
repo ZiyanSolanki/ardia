@@ -18,9 +18,11 @@ import { forgetVerificationCodes } from "../site/verificationCodes";
 import { useBrowser } from "../browser/store";
 import { siteOf } from "../engines/engines";
 import { navigationOf } from "./pageSession";
+import { withoutFragment } from "../../lib/url";
 
 export function leftPage(tabId: string, url: string, previousPage: string, engine: PageEngine) {
-  if (pageOf(tabId).externalApp && hostOf(url) !== hostOf(previousPage)) answerExternalApp(tabId, false);
+  const asked = pageOf(tabId).externalApp;
+  if (asked && withoutFragment(asked.url) !== previousPage && hostOf(url) !== hostOf(previousPage)) answerExternalApp(tabId, false);
   dismissPermissions(tabId);
   setPopover(tabId, null);
   setPageSelection(tabId, null);

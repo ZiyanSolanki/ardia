@@ -116,7 +116,8 @@ BOOL IsBlankAddress(NSString *url) {
   [self bindRestoreKey];
   [self takePageReports];
   [tab deliverHeldPageMessages];
-  for (NSDictionary<NSString *, id> *request in heldExternalApps) [self tab:tab externalAppRequest:request];
+  for (NSDictionary<NSString *, id> *request in heldExternalApps)
+    if (IsBlankAddress(tab.url) || [tab.url isEqualToString:request[@"url"]]) [self tab:tab externalAppRequest:request];
   [self userSightChanged];
   [self adoptIntoWindow];
   NSView *page = tab.view;
