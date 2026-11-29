@@ -20,6 +20,7 @@ export type ExternalAppRequest = {
   title: string;
   message: string | null;
   remember: string | null;
+  linkTab?: boolean;
 };
 
 export type ExternalAppAllowance = { origin: string; scheme: string; app: string | null; icon: string | null };

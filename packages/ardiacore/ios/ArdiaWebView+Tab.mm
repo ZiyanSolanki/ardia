@@ -116,8 +116,10 @@ BOOL IsBlankAddress(NSString *url) {
   [self bindRestoreKey];
   [self takePageReports];
   [tab deliverHeldPageMessages];
-  for (NSDictionary<NSString *, id> *request in heldExternalApps)
-    if (IsBlankAddress(tab.url) || [tab.url isEqualToString:request[@"url"]]) [self tab:tab externalAppRequest:request];
+  for (NSDictionary<NSString *, id> *request in heldExternalApps) {
+    if (tab.committedInitial) [self tab:tab externalAppRequest:request];
+    else if (NSString *requestId = [request[@"id"] isKindOfClass:NSString.class] ? request[@"id"] : nil) [ArdiaCoreEngine resolveExternalApp:requestId open:NO remember:NO];
+  }
   [self userSightChanged];
   [self adoptIntoWindow];
   NSView *page = tab.view;

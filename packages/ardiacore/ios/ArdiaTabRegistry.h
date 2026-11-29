@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable ArdiaCoreTab *)takeOffered:(NSString *)adoptId;
 + (nullable ArdiaCoreTab *)offeredTab:(NSString *)adoptId;
 + (NSArray<NSDictionary<NSString *, id> *> *)takeHeldExternalAppRequests:(ArdiaCoreTab *)tab;
++ (void)noteLinkTab:(ArdiaCoreTab *)tab forExternalApp:(NSString *)requestId;
++ (nullable ArdiaCoreTab *)takeLinkTabForExternalApp:(NSString *)requestId;
 + (void)expectFirstShowFocus:(BOOL)expects forTab:(ArdiaCoreTab *)tab;
 + (BOOL)takeFirstShowFocusOfTab:(ArdiaCoreTab *)tab;
 + (void)forget:(ArdiaCoreTab *)tab;

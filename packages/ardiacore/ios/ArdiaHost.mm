@@ -267,7 +267,9 @@ static void (^gQuitCancelledHandler)(void);
 }
 
 + (void)resolveExternalApp:(NSString *)requestId open:(BOOL)open remember:(BOOL)remember {
+  ArdiaCoreTab *linkTab = [ArdiaTabRegistry takeLinkTabForExternalApp:requestId];
   [ArdiaCoreEngine resolveExternalApp:requestId open:open remember:remember];
+  if (!open && linkTab && !linkTab.closed && linkTab.committedInitial && !linkTab.initialDocumentAccessed && !linkTab.canGoBack) [linkTab close];
 }
 
 + (NSDictionary *)actionStates:(NSString *)tabId extensions:(NSArray<NSString *> *)ids {

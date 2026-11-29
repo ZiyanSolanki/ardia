@@ -18,11 +18,12 @@ import { forgetVerificationCodes } from "../site/verificationCodes";
 import { useBrowser } from "../browser/store";
 import { siteOf } from "../engines/engines";
 import { navigationOf } from "./pageSession";
-import { withoutFragment } from "../../lib/url";
+import { isBlankAddress } from "./pendingAddress";
 
 export function leftPage(tabId: string, url: string, previousPage: string, engine: PageEngine) {
   const asked = pageOf(tabId).externalApp;
-  if (asked && withoutFragment(asked.url) !== previousPage && hostOf(url) !== hostOf(previousPage)) answerExternalApp(tabId, false);
+  const linkTabWentBlank = !!asked?.linkTab && isBlankAddress(url);
+  if (asked && !linkTabWentBlank && hostOf(url) !== hostOf(previousPage)) answerExternalApp(tabId, false);
   dismissPermissions(tabId);
   setPopover(tabId, null);
   setPageSelection(tabId, null);
