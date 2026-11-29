@@ -105,7 +105,7 @@ export type GroupColor = TabGroupColor | "none";
 
 export type ClosedGroupInfo = Pick<TabGroup, "id" | "name" | "icon" | "color"> & { pinned?: boolean };
 
-export type FolderLook = Pick<TabGroup, "icon" | "color">;
+export type FolderLook = Pick<TabGroup, "icon" | "color"> & { engine?: string };
 
 export type TabGroup = {
   id: string;

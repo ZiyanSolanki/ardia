@@ -140,6 +140,7 @@ export const createProfilesSlice: StateCreator<BrowserState, [], [], ProfilesSli
         history: engineLeft ? without(s.history, [engine]) : s.history,
         bookmarks: roots ? removeBookmarkTree(s.bookmarks, [roots.bar, roots.other]) : s.bookmarks,
         bookmarksReady: engineLeft ? without(s.bookmarksReady, [engine]) : s.bookmarksReady,
+        folderLooks: engineLeft ? Object.fromEntries(Object.entries(s.folderLooks).filter(([, look]) => look.engine !== engine)) : s.folderLooks,
         groups: Object.fromEntries(Object.entries(s.groups).filter(([, g]) => g.profileId !== id)),
         closedTabs: s.closedTabs.filter((c) => c.tab.profileId !== id),
         cleanedTabs: s.cleanedTabs.filter((c) => c.tab.profileId !== id),

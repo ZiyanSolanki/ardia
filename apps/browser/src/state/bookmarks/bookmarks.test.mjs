@@ -322,7 +322,7 @@ test("ops Chrome can't apply (an extension moved things meanwhile) stop there: n
   stop();
 });
 
-test("a deleted folder's saved icon and color go with it and come back on Undo, and a delete in Chrome drops them once its tree has loaded", async () => {
+test("a deleted folder's saved icon and color go once Chrome's tree no longer has it, and come back on Undo", async () => {
   useBrowser.setState({ bookmarks: { nodes: {} } });
   S().hydrate({});
   stub.docs.clear();
@@ -331,18 +331,21 @@ test("a deleted folder's saved icon and color go with it and come back on Undo, 
   await reloadBookmarks();
   const f = S().addBookmarkFolder({ profileId: "default", title: "F" });
   const g = S().addBookmarkFolder({ profileId: "default", title: "G" });
-  const look = { icon: null, color: "blue" };
-  useBrowser.setState({ folderLooks: { [f]: look, [g]: look } });
+  const look = { icon: null, color: "blue", engine: "" };
+  const unloaded = { ...look, engine: "Profile 9" };
+  useBrowser.setState({ folderLooks: { [f]: look, [g]: look, "0f0f0f0f-0000-4000-8000-0000000000aa": look, "0f0f0f0f-0000-4000-8000-0000000000bb": unloaded } });
   await reloadBookmarks();
+  assert.deepEqual(S().folderLooks, { [f]: look, [g]: look, "0f0f0f0f-0000-4000-8000-0000000000bb": unloaded }, "a folder Chrome's loaded tree lacks goes; another profile's waits for its own tree");
   const removed = S().removeBookmarks([f]);
-  assert.deepEqual(Object.keys(S().folderLooks), [g]);
+  await reloadBookmarks();
+  assert.equal(S().folderLooks[f], undefined);
   S().restoreBookmarks(removed);
   await reloadBookmarks();
-  assert.deepEqual(S().folderLooks, { [f]: look, [g]: look }, "Undo brings the look back");
+  assert.deepEqual(S().folderLooks[f], look, "Undo brings the look back");
   stub.chromeBookmarkEdit("", [{ op: "remove", id: g }]);
   await settle();
   await reloadBookmarks();
-  assert.deepEqual(S().folderLooks, { [f]: look }, "gone from Chrome, gone here");
+  assert.equal(S().folderLooks[g], undefined, "gone from Chrome, gone here");
   stop();
 });
 

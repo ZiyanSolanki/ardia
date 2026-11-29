@@ -20,8 +20,8 @@ export function noteFolderLooksRestored(count: number, consent?: ConsentToken | 
   if (count) countFor(consentOrNow(consent), () => void (folderLooksRestored += count));
 }
 
-export function noteFolderLooksPruned(count: number, consent?: ConsentToken | null) {
-  countFor(consentOrNow(consent), () => void (folderLooksPruned += count));
+export function noteFolderLooksPruned(count: number) {
+  if (count) countFor(consentOrNow(undefined), () => void (folderLooksPruned += count));
 }
 
 export function takeBookmarkMoveCounts() {

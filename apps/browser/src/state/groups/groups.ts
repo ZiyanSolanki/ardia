@@ -1,7 +1,7 @@
 import type { GroupPlacement } from "../pins/tabGrouping";
 import type { StateCreator } from "zustand";
 import type { BrowserState } from "../browser/store";
-import { bookmarkProfileId, isPinnedRow, newId, pinKeyOf, snapshotTab, tabTitle } from "../browser/model";
+import { bookmarkProfileId, engineProfile, isPinnedRow, newId, pinKeyOf, snapshotTab, tabTitle } from "../browser/model";
 import { closingGroup, nestedSnapshot, rebuildNested, restoreSnapshots } from "../pins/closedTabs";
 import { groupLabel, movingGroup, withGroup, withRowsGrouped } from "../pins/tabGrouping";
 import { withSplitRows } from "../splits/splits";
@@ -357,9 +357,10 @@ export const createGroupsSlice: StateCreator<BrowserState, [], [], GroupsSlice> 
     if (!g) return;
     const profileId = bookmarkProfileId(s, s.windows[g.windowId]);
     const looks: Record<string, FolderLook> = {};
+    const engine = engineProfile(s, profileId);
     const file = (group: TabGroup, parentId?: string) => {
       const folder = get().addBookmarkFolder({ profileId, title: groupLabel(s, group), ...(parentId ? { parentId } : {}) });
-      if (group.icon || group.color) looks[folder] = { icon: group.icon, color: group.color };
+      if (group.icon || group.color) looks[folder] = { icon: group.icon, color: group.color, engine };
       const children = Object.values(s.groups).filter((c) => c.parentId === group.id);
       const filed = new Set<string>();
       for (const id of group.tabIds) {

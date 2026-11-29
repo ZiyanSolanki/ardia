@@ -8,7 +8,8 @@ function lookFrom(v: unknown): FolderLook | null {
   if (!isFields(v)) return null;
   const icon = v.icon === null || isString(v.icon) ? v.icon : undefined;
   const color = v.color === null || LOOK_COLORS.has(v.color) ? (v.color as GroupColor | null) : undefined;
-  return icon === undefined || color === undefined || (!icon && !color) ? null : { icon, color };
+  if (icon === undefined || color === undefined || (!icon && !color)) return null;
+  return isString(v.engine) ? { icon, color, engine: v.engine } : { icon, color };
 }
 
 export function folderLooksFrom(v: unknown): Record<string, FolderLook> {

@@ -1,7 +1,7 @@
 import { applyBookmarkOps, bookmarkTree, onBookmarksChanged, watchBookmarks, type BookmarkOp, type EngineBookmark } from "../../platform/bookmarks";
 import { readDocument, writeDocument } from "../../platform/documents";
 import { parseSaved, versionedJson, type Migrations } from "../../lib/savedDocument";
-import { bookmarkUuidFor, isBookmarkUuid, prunedFolderLooks, ROOT_TITLES, rootIdsFor } from "./bookmarks";
+import { bookmarkUuidFor, isBookmarkUuid, ROOT_TITLES, rootIdsFor, withoutGoneLooks } from "./bookmarks";
 import { applyOps, bookmarkOps, flatFromEngine, flatFromStore, type Flat } from "./flatBookmarks";
 import { useBrowser, type BrowserState } from "../browser/store";
 import { engineProfile, isIncognitoProfile } from "../browser/model";
@@ -89,7 +89,7 @@ function adoptNow(engine: string, flat: Flat, ready: boolean) {
     nodes[roots.other] = { ...(nodes[roots.other] as BookmarkFolder), title: ROOT_TITLES.other };
     return {
       bookmarks: { ...s.bookmarks, nodes },
-      ...(ready ? prunedFolderLooks(s.folderLooks, Object.keys(s.folderLooks).filter((id) => old.nodes.has(id) && !flat.nodes.has(id))) : null),
+      folderLooks: ready ? withoutGoneLooks(s.folderLooks, engine, nodes) : s.folderLooks,
       ...(ready && !s.bookmarksReady[engine] ? { bookmarksReady: { ...s.bookmarksReady, [engine]: true as const } } : {}),
     };
   });
