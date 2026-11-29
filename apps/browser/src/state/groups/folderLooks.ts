@@ -1,4 +1,4 @@
-import { TAB_GROUP_COLORS } from "@ardia/core";
+import { TAB_GROUP_COLORS } from "@ardia/core/src/tabGroups.ts";
 import { isFields, isString } from "../../lib/decode";
 import type { FolderLook, GroupColor } from "../browser/types";
 
