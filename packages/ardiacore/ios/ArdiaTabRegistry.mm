@@ -44,6 +44,12 @@ void DeclineExternalApp(NSDictionary<NSString *, id> *request) {
   [_externalAppRequests addObject:request];
 }
 
+- (void)tabWillClose:(ArdiaCoreTab *)tab {
+  NSArray<NSDictionary<NSString *, id> *> *requests = [_externalAppRequests copy];
+  [_externalAppRequests removeAllObjects];
+  for (NSDictionary<NSString *, id> *request in requests) DeclineExternalApp(request);
+}
+
 @end
 
 @implementation ArdiaTabRegistry

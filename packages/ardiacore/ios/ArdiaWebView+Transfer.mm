@@ -165,6 +165,7 @@ static ArdiaCoreTab *StartParkedPage(NSString *url, NSString *profileName, NSStr
     ArdiaCoreTab *offered = [ArdiaTabRegistry takeOffered:_adoptId];
     _adoptId = nil;
     if (offered.closed) {
+      [ArdiaTabRegistry declineHeldExternalAppRequests:offered];
       _life.offerClosed = YES;
       __weak ArdiaWebView *weakSelf = self;
       dispatch_async(dispatch_get_main_queue(), ^{
@@ -173,6 +174,7 @@ static ArdiaCoreTab *StartParkedPage(NSString *url, NSString *profileName, NSStr
       return;
     }
     if (offered && ![self canTake:offered]) {
+      [ArdiaTabRegistry declineHeldExternalAppRequests:offered];
       if (!offered.closed) [offered closeNow];
       offered = nil;
     }
