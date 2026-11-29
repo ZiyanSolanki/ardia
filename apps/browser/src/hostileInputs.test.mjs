@@ -1209,7 +1209,7 @@ test("a full-screen transition event with any hostile field is dropped before it
   client.setSharing(false, "settings");
 });
 
-test("a page's autoplayBlocked count and new-tab link reach native sinks only as a count of 1 to 20 and an http(s) address", (t) => {
+test("a page's autoplayBlocked count, new-tab link and app link tab reach native sinks only as a count of 1 to 20, an http(s) address and another app's address", (t) => {
   const { spawnSync } = process.getBuiltinModule("node:child_process");
   const { mkdtempSync, rmSync, writeFileSync } = process.getBuiltinModule("node:fs");
   const { tmpdir } = process.getBuiltinModule("node:os");
@@ -1227,6 +1227,8 @@ test("a page's autoplayBlocked count and new-tab link reach native sinks only as
   assert.match(receiver, /const NSInteger count = AutoplayBlockedCount\(dict\[@"count"\]\);\n.*\n\s+if \(count > 0 && now - _autoplayBlockedAt >= 1\) \{/, "the receiver forwards only what AutoplayBlockedCount gives, once a second");
   const tab = readFileSync(new URL("ArdiaWebView+Tab.mm", ios), "utf8");
   assert.match(tab, /- \(void\)noteNewTabLink:\(NSString \*\)url blankWindow:\(BOOL\)blankWindow \{\n {2}if \(!IsWebAddress\(url\)\) return;/, "notes are kept only when IsWebAddress takes them");
+  assert.match(receiver, /\[self noteAppLinkTab:Text\(dict, @"url", 8193\)\];/, "an app link note longer than 8192 characters reaches IsAppAddress whole enough to be refused");
+  assert.match(tab, /- \(void\)noteAppLinkTab:\(NSString \*\)url \{\n {2}if \(!IsAppAddress\(url\)\) return;/, "app link notes are kept only when IsAppAddress takes them");
   assert.match(tab, /NSString \*url = IsWebAddress\(clicked\) && IsBlankAddress\(tab\.url\) \? clicked : tab\.url;/, "a note stands in only for a blank tab's address");
   assert.match(tab, /if \(clicked && self\.opensNewTabLinksInPlace && \(\[clicked isEqualToString:tab\.url \?: @""\] \|\| IsBlankAddress\(tab\.url\)\)\) \{/, "Little Ardia closes and replaces a tab only when it is going to the noted link or still blank");
   const scratch = mkdtempSync(join(tmpdir(), "ardia-receivers-"));
@@ -1237,6 +1239,8 @@ test("a page's autoplayBlocked count and new-tab link reach native sinks only as
       `#import <Foundation/Foundation.h>
 #include <cmath>
 ${slice("ArdiaWebView+PageMessages.mm", "static NSInteger AutoplayBlockedCount(id value) {")}
+${slice("ArdiaWebView+Tab.mm", "BOOL IsCleanAddress(NSString *url) {")}
+${slice("ArdiaWebView+Tab.mm", "BOOL IsAppAddress(NSString *url) {")}
 ${slice("ArdiaWebView+Tab.mm", "BOOL IsWebAddress(NSString *url) {")}
 ${slice("ArdiaWebView+Tab.mm", "BOOL IsBlankAddress(NSString *url) {")}
 int main(int argc, char **argv) {
@@ -1246,7 +1250,7 @@ int main(int argc, char **argv) {
     for (NSDictionary *message in messages) {
       id url = message[@"url"];
       NSString *text = [url isKindOfClass:NSString.class] ? url : nil;
-      [answers addObject:@{@"count" : @(AutoplayBlockedCount(message[@"count"])), @"web" : @(IsWebAddress(text)), @"blank" : @(IsBlankAddress(text))}];
+      [answers addObject:@{@"count" : @(AutoplayBlockedCount(message[@"count"])), @"web" : @(IsWebAddress(text)), @"app" : @(IsAppAddress(text)), @"blank" : @(IsBlankAddress(text))}];
     }
     NSData *json = [NSJSONSerialization dataWithJSONObject:answers options:0 error:nil];
     fwrite(json.bytes, 1, json.length, stdout);
@@ -1264,6 +1268,8 @@ int main(int argc, char **argv) {
       { count: 25, url: "http://ardia-fixture.invalid/" },
       { count: 1.9, url: "about:blank" },
       { count: 1e308, url: "" },
+      { count: 2, url: "music://music.apple.com/us/album/test/1" },
+      { count: 2, url: `music://music.apple.com/${"a".repeat(8200)}` },
     ];
     const hostile = HOSTILE_VALUES.flatMap(({ value }) => [{ count: value, url: value }, { count: [value], url: [value] }, { count: { value }, url: `https://ardia-fixture.invalid/${typeof value === "string" ? value : ""}` }]);
     const messages = [...controls, ...hostile];
@@ -1273,13 +1279,15 @@ int main(int argc, char **argv) {
     assert.equal(run.status, 0, run.stderr);
     const answers = JSON.parse(run.stdout);
     assert.equal(answers.length, messages.length);
-    assert.deepEqual(answers.slice(0, 4), [
-      { count: 3, web: true, blank: false },
-      { count: 20, web: true, blank: false },
-      { count: 1, web: false, blank: true },
-      { count: 20, web: false, blank: true },
+    assert.deepEqual(answers.slice(0, 6), [
+      { count: 3, web: true, app: false, blank: false },
+      { count: 20, web: true, app: false, blank: false },
+      { count: 1, web: false, app: false, blank: true },
+      { count: 20, web: false, app: false, blank: true },
+      { count: 2, web: false, app: true, blank: false },
+      { count: 2, web: false, app: false, blank: false },
     ]);
-    for (const [i, { count, web }] of answers.entries()) {
+    for (const [i, { count, web, app }] of answers.entries()) {
       const message = messages[i];
       const where = show(message);
       assert.ok(Number.isInteger(count) && count >= 0 && count <= 20, `${where}: a count of 0 to 20`);
@@ -1289,10 +1297,17 @@ int main(int argc, char **argv) {
         assert.match(message.url, /^https?:\/\//i, `${where}: only http(s)`);
         assert.doesNotMatch(message.url, /[\s\u0000-\u001f\u007f-\u009f]/, `${where}: no whitespace or control character`);
       }
+      if (app) {
+        assert.equal(typeof message.url, "string", where);
+        assert.ok(message.url.length <= 8192, `${where}: at most 8192 characters`);
+        assert.doesNotMatch(message.url, /^(https?|javascript|about|data|blob|file|filesystem):/i, `${where}: never a page's scheme`);
+        assert.doesNotMatch(message.url, /[\s\u0000-\u001f\u007f-\u009f]/, `${where}: no whitespace or control character`);
+      }
     }
     for (const [name, scheme] of Object.entries(URL_SCHEMES)) {
       const at = messages.findIndex((m) => m.url === scheme);
       if (at >= 0) assert.equal(answers[at].web, false, `${name} is never a web address`);
+      if (at >= 0 && /^(https?|javascript|about|data|blob|file|filesystem):/i.test(scheme)) assert.equal(answers[at].app, false, `${name} is never another app's address`);
     }
   } finally {
     rmSync(scratch, { recursive: true, force: true });

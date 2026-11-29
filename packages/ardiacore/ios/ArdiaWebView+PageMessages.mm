@@ -191,7 +191,7 @@ NSMutableOrderedSet<NSString *> *ScriptFramesOf(ArdiaCoreTab *tab) {
   } else if ([kind isEqualToString:@"newTabLink"] && dict) {
     [self noteNewTabLink:Text(dict, @"url", 8192) blankWindow:Flag(dict, @"blankWindow")];
   } else if ([kind isEqualToString:@"appLinkTab"] && dict) {
-    [self noteAppLinkTab:Text(dict, @"url", 8192)];
+    [self noteAppLinkTab:Text(dict, @"url", 8193)];
   } else if ([kind isEqualToString:@"trustedInput"] && !main) {
     if ([VerifiedOrigin(verifiedOrigin) hasPrefix:@"http"]) [self noteTrustedInputFrom:VerifiedOrigin(verifiedOrigin)];
   } else if ([kind isEqualToString:@"autoplayBlocked"] && dict) {

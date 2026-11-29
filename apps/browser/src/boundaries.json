@@ -158,9 +158,11 @@
   {
    "id": "chromium-page-message:appLinkTab",
    "source": "frame",
-   "guard": "Page script sends it only after a trusted plain left click the page didn't cancel, on a link to another app's scheme (not http, https, javascript, about, data, blob, file or filesystem) that opens a new tab without an opener (target=_blank without rel=opener, or rel=noopener/noreferrer); native keeps a note only when IsAppAddress takes it (no whitespace or control characters, at most 8192 characters, a scheme that isn't a page's), for 2 s, and marks a tab only when the note is exactly that tab's address. A marked tab closes on Cancel only while it is still on Chrome's initial entry with no history. Open: notes from any frame",
+   "guard": "Page script sends it only after a trusted plain left click the page didn't cancel, on an HTML link to another app's scheme (not http, https, javascript, about, data, blob, file or filesystem) whose target, read after the page's handlers ran, is _blank (its own or the base's) without rel=opener, so its tab opens without an opener; native keeps a note only when IsAppAddress takes it (at most 8192 characters, no whitespace or control characters, a scheme that isn't a page's), and marks a tab only when the note is exactly that tab's address and came within 0.5 s of the tab opening. Cancel closes a marked tab only while its address is still blank or the link's, with no history. Open: notes from any frame",
    "checks": [
-    "packages/ardiacore/ios/ArdiaWebView+PageMessages.mm"
+    "packages/ardiacore/ios/ArdiaWebView+PageMessages.mm",
+    "packages/ardiacore/ios/ArdiaWebView+Tab.mm#IsAppAddress",
+    "apps/browser/src/hostileInputs.test.mjs#app link tab"
    ]
   },
   {
@@ -290,7 +292,7 @@
    "id": "page-script-message-count:page_script.js",
    "source": "page",
    "guard": "Every send or post call in the page script, including those with a kind computed at run time; each literal kind has its own row and native receiver. The count changes when a send is added, so a new one gets reviewed",
-   "count": 34,
+   "count": 35,
    "checks": [
     "packages/ardiacore/ios/page_script.js"
    ]

@@ -5,12 +5,14 @@ import { CHROMIUM_MISSING, launchChromium } from "../../../scripts/lib/test-chro
 
 const pageScript = readFileSync(new URL("../ios/page_script.js", import.meta.url), "utf8");
 
-const GESTURE_KINDS = ["newTabLink", "peek", "linkDrop", "displayMedia", "verificationCode"];
+const GESTURE_KINDS = ["newTabLink", "appLinkTab", "peek", "linkDrop", "displayMedia", "verificationCode"];
 
 const FIXTURE = `<!doctype html><body style="margin:0">
 <a id="away" href="https://elsewhere.test/landing" target="_blank" style="position:absolute;left:0;top:0;width:300px;height:60px;display:block">away</a>
 <a id="drag" href="https://elsewhere.test/dragged" style="position:absolute;left:0;top:100px;width:300px;height:60px;display:block">drag</a>
 <button id="share" style="position:absolute;left:0;top:200px;width:300px;height:60px" onclick="navigator.mediaDevices.getDisplayMedia({ video: true }).catch(() => {})">share</button>
+<a id="app" href="ardia-fixture-app://album/1" target="_blank" style="position:absolute;left:0;top:300px;width:300px;height:60px;display:block">app</a>
+<a id="named" href="ardia-fixture-app://album/2" target="_blank" onclick="this.target = 'named'" style="position:absolute;left:0;top:400px;width:300px;height:60px;display:block">named</a>
 </body>`;
 
 async function openFixture(browser) {
@@ -64,6 +66,7 @@ const TRICKS = {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   },
   "getDisplayMedia without user activation, through Ardia's picker shim": () => Promise.race([navigator.mediaDevices.getDisplayMedia({ video: true }).then(() => "resolved", (e) => e.name), new Promise((done) => setTimeout(() => done("pending"), 100))]),
+  "a dispatched click on an app link": () => document.getElementById("app").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })),
   "a dispatched click on the share button": () => document.getElementById("share").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })),
 };
 
@@ -90,6 +93,12 @@ test("the same harness sees real input reach each gated message, so the silence 
   await page.mouse.click(20, 20);
   await settle(page);
   assert.deepEqual(await gestures(run), ['newTabLink {"url":"https://elsewhere.test/landing"}'], "a real click on a new-tab link");
+  await page.mouse.click(20, 330);
+  await settle(page);
+  assert.deepEqual(await gestures(run), ['appLinkTab {"url":"ardia-fixture-app://album/1"}'], "a real click on a link to another app that opens a tab without an opener");
+  await page.mouse.click(20, 430);
+  await settle(page);
+  assert.deepEqual(await gestures(run), [], "R1: no note once the page's own handler sent the link to a named window it can reach");
   await page.mouse.click(20, 230);
   await settle(page);
   assert.deepEqual((await gestures(run)).map((g) => g.split(" ")[0]), ["displayMedia"], "a real click that asks to share the screen goes through Ardia's picker shim");

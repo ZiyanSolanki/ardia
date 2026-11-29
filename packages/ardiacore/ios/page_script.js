@@ -1718,13 +1718,25 @@
       }
     };
     const appLink = (url) => !!url && apply(test, /^[a-z][a-z0-9+.-]*:/i, [url]) && !apply(test, /^(https?|javascript|about|data|blob|file|filesystem):/i, [url]);
-    const relOf = (link) => apply(getAttribute, link, ["rel"]) || "";
-    const opensWithoutOpener = (link) =>
-      apply(test, /(^|\s)(noopener|noreferrer)(\s|$)/i, [relOf(link)]) || (apply(test, /^_blank$/i, [targetOf(link)]) && !apply(test, /(^|\s)opener(\s|$)/i, [relOf(link)]));
+    const effectiveTarget = (link) => {
+      const own = apply(getAttribute, link, ["target"]);
+      if (own) return own;
+      const base = apply(querySelector, document, ["base[target]"]);
+      return base ? apply(getAttribute, base, ["target"]) || "" : "";
+    };
+    const keepsOpener = (link) => apply(test, /(^|[\t\n\f\r ])opener([\t\n\f\r ]|$)/i, [apply(getAttribute, link, ["rel"]) || ""]);
+    const opensBlankWithoutOpener = (link) => namespace(link) === XHTML && apply(test, /^_blank$/i, [effectiveTarget(link)]) && !keepsOpener(link);
     const noteAppLinkTab = (e, hit) => {
-      if (!hit || !appLink(hit.url) || apply(hasAttribute, hit.link, ["download"]) || replacesPage(hit.link) || !opensWithoutOpener(hit.link)) return;
-      const url = hit.url;
-      apply(scheduleTimeout, window, [guard(() => defaultPrevented(e) || send("appLinkTab", { url })), 0]);
+      if (!hit) return;
+      const link = hit.link;
+      apply(scheduleTimeout, window, [
+        guard(() => {
+          const url = linkUrl(link);
+          if (defaultPrevented(e) || !appLink(url) || apply(hasAttribute, link, ["download"]) || !opensBlankWithoutOpener(link)) return;
+          send("appLinkTab", { url });
+        }),
+        0,
+      ]);
     };
     const noteNewTabLink = (e, link, click) => {
       if (replacesPage(link)) return;

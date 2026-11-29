@@ -11,6 +11,8 @@ namespace {
 const char kPageReportsKey = 0;
 const char kPopupTabKey = 0;
 const char kBlankLinkTabKey = 0;
+const char kLinkTabOpenedAtKey = 0;
+const CFTimeInterval kAppLinkPairSeconds = 0.5;
 BOOL gLittleArdiaOpensNewTabLinks = NO;
 BOOL gPopupsOpenAsTabs = NO;
 const CFTimeInterval kNewTabLinkSeconds = 2;
@@ -268,6 +270,7 @@ BOOL IsBlankAddress(NSString *url) {
                     tries:(int)tries {
   if (tab.closed) return;
   NSString *url = tab.url;
+  if (link && tries == 0) objc_setAssociatedObject(tab, &kLinkTabOpenedAtKey, @(CACurrentMediaTime()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   if (link && tries == 0 && IsBlankAddress(url)) [self noteBlankLinkTab:tab];
   if ((!url.length || [url isEqualToString:@"about:blank"]) && tries < 20) {
     __weak ArdiaWebView *weakSelf = self;
@@ -288,7 +291,7 @@ BOOL IsBlankAddress(NSString *url) {
                tries:(int)tries {
   if (tab.closed) return;
   NSString *clicked = _tab ? [self takeNewTabLinkFor:@[ firstURL, tab.url ?: @"" ]] : nil;
-  const BOOL appLink = !clicked && _tab && [self takeAppLinkTabFor:@[ firstURL, tab.url ?: @"" ]];
+  const BOOL appLink = !clicked && _tab && [self takeAppLinkTabFor:@[ firstURL, tab.url ?: @"" ] openedAt:[objc_getAssociatedObject(tab, &kLinkTabOpenedAtKey) doubleValue]];
   if (appLink) [ArdiaTabRegistry noteAppLinkTab:tab];
   if (!clicked && hidden && _tab) clicked = [self takeBlankWindowNoteFor:tab] ?: [self takeNewTabLinkNoted:kHiddenNewTabLinkSeconds];
   if (clicked && self.opensNewTabLinksInPlace && ([clicked isEqualToString:tab.url ?: @""] || IsBlankAddress(tab.url))) {
@@ -320,7 +323,7 @@ BOOL IsBlankAddress(NSString *url) {
     return;
   }
   [self forgetBlankLinkTab:tab];
-  [self emitOpenedTab:tab adoptId:adoptId disposition:disposition clicked:nil linkWait:tries >= kNewTabLinkTries ? @"timedOut" : @"skipped"];
+  [self emitOpenedTab:tab adoptId:adoptId disposition:disposition clicked:nil linkWait:appLink ? nil : tries >= kNewTabLinkTries ? @"timedOut" : @"skipped"];
 }
 
 - (void)dropStaleNewTabLinks {
@@ -350,10 +353,9 @@ BOOL IsBlankAddress(NSString *url) {
   if (_appLinkTabs.count > kNewTabLinksKept) [_appLinkTabs removeObjectsInRange:NSMakeRange(0, _appLinkTabs.count - kNewTabLinksKept)];
 }
 
-- (BOOL)takeAppLinkTabFor:(NSArray<NSString *> *)urls {
-  const CFTimeInterval now = CACurrentMediaTime();
+- (BOOL)takeAppLinkTabFor:(NSArray<NSString *> *)urls openedAt:(CFTimeInterval)openedAt {
   for (NSUInteger i = 0; i < _appLinkTabs.count; i++) {
-    if (now - [_appLinkTabs[i][@"at"] doubleValue] >= kNewTabLinkSeconds || ![urls containsObject:_appLinkTabs[i][@"url"]]) continue;
+    if (fabs([_appLinkTabs[i][@"at"] doubleValue] - openedAt) >= kAppLinkPairSeconds || ![urls containsObject:_appLinkTabs[i][@"url"]]) continue;
     [_appLinkTabs removeObjectAtIndex:i];
     return YES;
   }
