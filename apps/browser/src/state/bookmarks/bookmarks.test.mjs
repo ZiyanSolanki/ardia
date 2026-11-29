@@ -9,7 +9,7 @@ globalThis.setTimeout = (callback, ms, ...args) => {
 const { useBrowser } = await import("../browser/store.ts");
 const { bookmarkRoots, bookmarkUuidFor, isBookmarked, ownerOfBookmark } = await import("./bookmarks.ts");
 const { allArcHolders, restoreArcFolders } = await import("./bookmarkGroups.ts");
-const { migrateBookmarksFile, reloadBookmarks, startBookmarks } = await import("./engineSync.ts");
+const { bookmarksWritten, migrateBookmarksFile, reloadBookmarks, startBookmarks } = await import("./engineSync.ts");
 const stub = await import("../../test-native/index.ts");
 
 const S = () => useBrowser.getState();
@@ -337,10 +337,12 @@ test("a deleted folder's saved icon and color go once Chrome's tree no longer ha
   await reloadBookmarks();
   assert.deepEqual(S().folderLooks, { [f]: look, [g]: look, "0f0f0f0f-0000-4000-8000-0000000000bb": unloaded }, "a folder Chrome's loaded tree lacks goes; another profile's waits for its own tree");
   const removed = S().removeBookmarks([f]);
-  await reloadBookmarks();
-  assert.equal(S().folderLooks[f], undefined);
+  await settle();
+  await bookmarksWritten("");
+  assert.equal(S().folderLooks[f], undefined, "gone once Chrome has taken the delete");
   S().restoreBookmarks(removed);
-  await reloadBookmarks();
+  await settle();
+  await bookmarksWritten("");
   assert.deepEqual(S().folderLooks[f], look, "Undo brings the look back");
   stub.chromeBookmarkEdit("", [{ op: "remove", id: g }]);
   await settle();

@@ -3,7 +3,7 @@ import { LEGACY_BOOKMARK_SEED } from "../../lib/legacy";
 import type { BrowserState } from "../browser/store";
 import { engineProfile, without } from "../browser/model";
 import type { BookmarkFolder, BookmarkNode, Bookmarks, FolderLook } from "../browser/types";
-import { noteBookmarksMoved, noteFolderLooksPruned } from "../telemetry/bookmarkMoves";
+import { noteBookmarksMoved } from "../telemetry/bookmarkMoves";
 
 export type BookmarksSlice = {
   bookmarks: Bookmarks;
@@ -123,13 +123,6 @@ function pickFolderLooks(looks: Record<string, FolderLook>, ids: Iterable<string
   const picked: Record<string, FolderLook> = {};
   for (const id of ids) if (Object.hasOwn(looks, id)) picked[id] = looks[id]!;
   return picked;
-}
-
-export function withoutGoneLooks(looks: Record<string, FolderLook>, engine: string, nodes: Bookmarks["nodes"]): Record<string, FolderLook> {
-  const gone = Object.keys(looks).filter((id) => looks[id]!.engine === engine && !nodes[id]);
-  if (!gone.length) return looks;
-  noteFolderLooksPruned(gone.length);
-  return without(looks, gone);
 }
 
 function reachesRoot(nodes: Bookmarks["nodes"], id: string): boolean {

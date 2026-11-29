@@ -1,7 +1,8 @@
 import { applyBookmarkOps, bookmarkTree, onBookmarksChanged, watchBookmarks, type BookmarkOp, type EngineBookmark } from "../../platform/bookmarks";
 import { readDocument, writeDocument } from "../../platform/documents";
 import { parseSaved, versionedJson, type Migrations } from "../../lib/savedDocument";
-import { bookmarkUuidFor, isBookmarkUuid, ROOT_TITLES, rootIdsFor, withoutGoneLooks } from "./bookmarks";
+import { bookmarkUuidFor, isBookmarkUuid, ROOT_TITLES, rootIdsFor } from "./bookmarks";
+import { confirmWritten, pruneGoneLooks } from "./folderLookPruning";
 import { applyOps, bookmarkOps, flatFromEngine, flatFromStore, type Flat } from "./flatBookmarks";
 import { useBrowser, type BrowserState } from "../browser/store";
 import { engineProfile, isIncognitoProfile } from "../browser/model";
@@ -89,7 +90,6 @@ function adoptNow(engine: string, flat: Flat, ready: boolean) {
     nodes[roots.other] = { ...(nodes[roots.other] as BookmarkFolder), title: ROOT_TITLES.other };
     return {
       bookmarks: { ...s.bookmarks, nodes },
-      folderLooks: ready ? withoutGoneLooks(s.folderLooks, engine, nodes) : s.folderLooks,
       ...(ready && !s.bookmarksReady[engine] ? { bookmarksReady: { ...s.bookmarksReady, [engine]: true as const } } : {}),
     };
   });
@@ -120,10 +120,11 @@ async function readTree(engine: string, state: EngineState) {
   state.shadow = fetched;
   state.shown = null;
   adopt(engine, merged);
+  pruneGoneLooks(engine, fetched);
   if (!edits.length) return;
   const sent = await sendOps(engine, edits);
   if (state.unloads !== unloads) return;
-  if (sent) state.shadow = merged;
+  if (sent) confirmWritten(state, engine, merged);
   else state.needRead = true;
 }
 
@@ -138,7 +139,7 @@ async function pushTree(engine: string, state: EngineState) {
   const unloads = state.unloads;
   const sent = await sendOps(engine, ops);
   if (state.unloads !== unloads) return;
-  if (sent) state.shadow = desired;
+  if (sent) confirmWritten(state, engine, desired);
   else state.needRead = true;
 }
 
