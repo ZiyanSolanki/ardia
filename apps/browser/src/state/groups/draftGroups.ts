@@ -19,7 +19,7 @@ export type GroupDraft = {
   color?: GroupColor;
   children?: GroupDraft[];
 };
-export type DraftGroups = { made: string[]; carried: Set<string>; skipped: number; splits: number };
+export type DraftGroups = { made: string[]; carried: Set<string>; skipped: number; splits: number; looked: number };
 
 export const MAX_DRAFT_LINKS = 5000;
 
@@ -49,7 +49,7 @@ export function withDraftGroups(s: BrowserState, windowId: string, profileId: st
   const pinned = options.pinned ?? true;
   const carried = new Set<string>();
   const w = s.windows[windowId];
-  if (!w || w.kind === "private") return [s, { made: [], carried, skipped: 0, splits: 0 }];
+  if (!w || w.kind === "private") return [s, { made: [], carried, skipped: 0, splits: 0, looked: 0 }];
   const seen = pinned ? pinnedPages(s, profileId) : openPages(s, profileId);
   const tabs = { ...s.tabs };
   let groups = { ...s.groups };
@@ -58,6 +58,7 @@ export function withDraftGroups(s: BrowserState, windowId: string, profileId: st
   const all: string[] = [];
   const now = Date.now();
   let skipped = 0;
+  let looked = 0;
   let taken = 0;
   const panes: string[][] = [];
   const add = (c: GroupDraft & { url: string }): string | null => {
@@ -102,6 +103,7 @@ export function withDraftGroups(s: BrowserState, windowId: string, profileId: st
       if (t) tabIds.push(t);
     }
     if (!tabIds.length) return tabIds;
+    if (d.icon || d.color) looked++;
     groups[id] = { id, windowId, profileId, name: d.title, icon: d.icon ?? null, color: d.color ?? null, collapsed, pinned, tabIds, createdAt: now, ...(parentId ? { parentId } : {}) };
     all.push(id);
     if (!parentId) made.push(id);
@@ -111,7 +113,7 @@ export function withDraftGroups(s: BrowserState, windowId: string, profileId: st
     taken = 0;
     make(d);
   }
-  if (!made.length) return [s, { made, carried, skipped, splits: 0 }];
+  if (!made.length) return [s, { made, carried, skipped, splits: 0, looked: 0 }];
   const pinnedArea = pinnedGroupMembers(s.groups);
   const at = w.tabIds.reduce((last, id, i) => (s.tabs[id]?.pin || pinnedArea.has(id) ? i + 1 : last), 0);
   const ids = [...w.tabIds];
@@ -129,6 +131,6 @@ export function withDraftGroups(s: BrowserState, windowId: string, profileId: st
   }
   return [
     { ...s, tabs, pinChoices, splits, groups: syncGroupOrder(groups, window), windows: { ...s.windows, [windowId]: window } },
-    { made, carried, skipped, splits: panes.length },
+    { made, carried, skipped, splits: panes.length, looked },
   ];
 }

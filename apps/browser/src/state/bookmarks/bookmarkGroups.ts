@@ -6,7 +6,6 @@ import { showToast } from "../app/toasts";
 import { bookmarkRoots, type BookmarkOwners } from "./bookmarks";
 import { noteFolderLooksRestored } from "../telemetry/bookmarkMoves";
 import type { ConsentToken } from "../telemetry/choice";
-import { descendantIds } from "../groups/groupNesting";
 
 const ARC_HOLDER = " (Arc)";
 
@@ -39,15 +38,9 @@ export function addFolderToSidebar(folderId: string, windowId: string | null, co
   const s = useBrowser.getState();
   const draft = bookmarkDraft(s.bookmarks, folderId, s.folderLooks);
   if (!draft) return [];
-  const { made } = addGroupsFromDrafts(profileOfWindow(windowId), [draft], windowId);
-  noteFolderLooksRestored(lookedGroups(made), consent);
+  const { made, looked } = addGroupsFromDrafts(profileOfWindow(windowId), [draft], windowId);
+  noteFolderLooksRestored(looked, consent);
   return made;
-}
-
-function lookedGroups(made: string[]): number {
-  const { groups } = useBrowser.getState();
-  const ids = made.flatMap((id) => [id, ...descendantIds(groups, id)]);
-  return ids.filter((id) => groups[id]?.icon || groups[id]?.color).length;
 }
 
 function holderProfile(s: BookmarkOwners, folderId: string, prefer?: string): string | undefined {
@@ -86,8 +79,8 @@ export function restoreArcFolders(holderId: string, windowId: string | null, con
   const holder = s.bookmarks.nodes[holderId];
   const folders = holder?.kind === "folder" ? holder.children.filter((id) => makesGroup(s, id)) : [];
   const near = windowId && s.windows[windowId]?.profileId === profileId ? windowId : null;
-  const { made, carried } = addGroupsFromDrafts(profileId, folders.map((id) => bookmarkDraft(s.bookmarks, id, s.folderLooks)!), near, { collapsed: true });
-  noteFolderLooksRestored(lookedGroups(made), consent);
+  const { made, carried, looked } = addGroupsFromDrafts(profileId, folders.map((id) => bookmarkDraft(s.bookmarks, id, s.folderLooks)!), near, { collapsed: true });
+  noteFolderLooksRestored(looked, consent);
   const b = useBrowser.getState();
   b.removeBookmarks(folders.flatMap((id) => carriedOver(b.bookmarks, id, carried).ids));
   const left = useBrowser.getState().bookmarks.nodes[holderId];

@@ -16,7 +16,7 @@ export function noteBookmarkSyncDiff(ms: number) {
 }
 
 export function noteFolderLooksRestored(count: number, consent?: ConsentToken | null) {
-  countFor(consentOrNow(consent), () => void (folderLooksRestored += count));
+  if (count) countFor(consentOrNow(consent), () => void (folderLooksRestored += count));
 }
 
 export function takeBookmarkMoveCounts() {

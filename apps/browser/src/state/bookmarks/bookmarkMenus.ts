@@ -11,6 +11,7 @@ import type { BookmarkNode, Bookmarks } from "../browser/types";
 import { openImport } from "../settings/settingsWindows";
 import { PLATFORM_FEATURES } from "../../lib/platformFeatures";
 import { exportBookmarksFromWindow } from "./exportHtml";
+import { consentToken } from "../telemetry/client";
 
 export const organizeMenuItems = (): MenuItem[] => [
   { id: "bookmark", title: "Add Page…", symbol: "bookmark" },
@@ -81,6 +82,7 @@ export async function openBookmarkRowMenu(
     onDelete,
   }: { windowId: string; profileId: string; showPath: boolean; selection: string[]; onOpenFolder: (folder?: string) => void; onDelete: () => void },
 ) {
+  const consent = consentToken();
   const s = useBrowser.getState();
   const nodes = selection.includes(node.id) && selection.length > 1 ? selection.map((id) => s.bookmarks.nodes[id]).filter((n): n is BookmarkNode => !!n) : [node];
   const target = rowMenuTarget(s, nodes, showPath);
@@ -89,8 +91,8 @@ export async function openBookmarkRowMenu(
   if (!choice) return;
   if (runLinkChoice(choice, linksOf(currentBookmarks(), nodes), windowId, target.kind === "folder" ? FOLDER_MANY : undefined)) return;
   if (choice === "edit") editBookmark(node.id, windowId, { profileId });
-  if (choice === "addGroup") addFolderToSidebar(node.id, windowId);
-  if (choice === "restoreArc") restoreArcFolders(node.id, windowId);
+  if (choice === "addGroup") addFolderToSidebar(node.id, windowId, consent);
+  if (choice === "restoreArc") restoreArcFolders(node.id, windowId, consent);
   if (choice === "show" && node.parentId) onOpenFolder(node.parentId);
   if (choice === "delete") onDelete();
 }

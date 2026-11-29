@@ -12,6 +12,7 @@ import { editBookmark } from "./edit";
 import { currentBookmarks } from "../browser/current";
 import type { BookmarkNode } from "../browser/types";
 import { openInternalPage } from "../pages/urls";
+import { consentToken } from "../telemetry/client";
 import { updateSettings } from "../settings/actions";
 
 export type ClickMods = { metaKey?: boolean; shiftKey?: boolean; altKey?: boolean };
@@ -53,6 +54,7 @@ export function barMenuItems(
 const barShownIn = (windowId: string) => bookmarksBarShownIn(useBrowser.getState(), windowId);
 
 export async function openBarMenu(windowId: string, profileId: string, node: BookmarkNode | null) {
+  const consent = consentToken();
   const s = useBrowser.getState();
   const barShown = barShownIn(windowId);
   const target: BarMenuTarget =
@@ -71,8 +73,8 @@ export async function openBarMenu(windowId: string, profileId: string, node: Boo
   if (node?.kind === "folder") {
     if (runLinkChoice(choice, folderLinks(currentBookmarks(), node.id), windowId, FOLDER_MANY)) return;
     if (choice === "rename") void editBookmark(node.id, windowId);
-    if (choice === "addGroup") addFolderToSidebar(node.id, windowId);
-    if (choice === "restoreArc") restoreArcFolders(node.id, windowId);
+    if (choice === "addGroup") addFolderToSidebar(node.id, windowId, consent);
+    if (choice === "restoreArc") restoreArcFolders(node.id, windowId, consent);
   }
   if (choice === "delete" && node) removeBookmark(node.id);
   const parentId = node?.parentId ?? bar;
