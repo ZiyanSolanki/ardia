@@ -24,11 +24,6 @@ constexpr int64_t kOfferSeconds = 30;
 constexpr NSUInteger kHeldExternalAppRequests = 8;
 const char kOfferedHolderKey = 0;
 
-NSMapTable<NSString *, ArdiaCoreTab *> *LinkTabs() {
-  static NSMapTable *tabs = [NSMapTable strongToWeakObjectsMapTable];
-  return tabs;
-}
-
 void DeclineExternalApp(NSDictionary<NSString *, id> *request) {
   NSString *requestId = [request[@"id"] isKindOfClass:NSString.class] ? request[@"id"] : nil;
   if (requestId.length) [ArdiaCoreEngine resolveExternalApp:requestId open:NO remember:NO];
@@ -100,20 +95,6 @@ void DeclineExternalApp(NSDictionary<NSString *, id> *request) {
   objc_setAssociatedObject(tab, &kOfferedHolderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   if (tab.delegate == holder) tab.delegate = nil;
   return [holder.externalAppRequests copy] ?: @[];
-}
-
-+ (void)noteLinkTab:(ArdiaCoreTab *)tab forExternalApp:(NSString *)requestId {
-  if (!requestId.length) return;
-  for (NSString *stale in [LinkTabs().keyEnumerator allObjects])
-    if (![LinkTabs() objectForKey:stale]) [LinkTabs() removeObjectForKey:stale];
-  [LinkTabs() setObject:tab forKey:requestId];
-}
-
-+ (ArdiaCoreTab *)takeLinkTabForExternalApp:(NSString *)requestId {
-  if (!requestId.length) return nil;
-  ArdiaCoreTab *tab = [LinkTabs() objectForKey:requestId];
-  [LinkTabs() removeObjectForKey:requestId];
-  return tab;
 }
 
 + (void)expectFirstShowFocus:(BOOL)expects forTab:(ArdiaCoreTab *)tab {
