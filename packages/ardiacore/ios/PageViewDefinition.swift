@@ -105,8 +105,8 @@ enum PageViewDefinition {
       AsyncFunction("answerAutofillPrompt") { (view: V, promptId: Int, action: String) -> Bool in
         view.page.answerAutofillPrompt(promptId, action: action)
       }.runOnQueue(.main)
-      AsyncFunction("closeAppLinkTab") { (view: V) -> Bool in
-        view.page.closeAppLinkTab()
+      AsyncFunction("appLinkTabClosesOnCancel") { (view: V) -> Bool in
+        view.page.appLinkTabClosesOnCancel()
       }.runOnQueue(.main)
       AsyncFunction("executeExtensionAction") { (view: V, extensionId: String) -> String? in
         view.page.executeExtensionAction(extensionId)

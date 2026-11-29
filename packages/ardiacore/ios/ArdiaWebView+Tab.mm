@@ -12,13 +12,36 @@ const char kPageReportsKey = 0;
 const char kPopupTabKey = 0;
 const char kBlankLinkTabKey = 0;
 const char kLinkTabOpenedAtKey = 0;
-const char kAppLinkNotedAtKey = 0;
+const char kAppLinkNoteKey = 0;
 const CFTimeInterval kAppLinkPairSeconds = 0.5;
-const NSUInteger kLinkTabOpeningsKept = 32;
+const CFTimeInterval kLinkTabOpeningsKeptSeconds = 2;
 
 NSMutableArray<NSNumber *> *LinkTabOpenings() {
   static NSMutableArray<NSNumber *> *openings = [NSMutableArray array];
   return openings;
+}
+
+NSHashTable<ArdiaCoreTab *> *AppLinkTabs() {
+  static NSHashTable<ArdiaCoreTab *> *tabs = [NSHashTable weakObjectsHashTable];
+  return tabs;
+}
+
+NSDictionary<NSString *, id> *AppLinkNoteOf(ArdiaCoreTab *tab) {
+  return objc_getAssociatedObject(tab, &kAppLinkNoteKey);
+}
+
+void ForgetAppLinkNote(ArdiaCoreTab *tab) {
+  objc_setAssociatedObject(tab, &kAppLinkNoteKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [AppLinkTabs() removeObject:tab];
+}
+
+void NoteLinkTabOpening(ArdiaCoreTab *tab, CFTimeInterval at) {
+  [LinkTabOpenings() filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSNumber *opened, NSDictionary *bindings) {
+                       return at - opened.doubleValue < kLinkTabOpeningsKeptSeconds;
+                     }]];
+  [LinkTabOpenings() addObject:@(at)];
+  for (ArdiaCoreTab *marked in AppLinkTabs().allObjects)
+    if (marked != tab && fabs([AppLinkNoteOf(marked)[@"at"] doubleValue] - at) < kAppLinkPairSeconds) ForgetAppLinkNote(marked);
 }
 
 NSUInteger LinkTabsOpenedNear(CFTimeInterval at) {
@@ -285,9 +308,9 @@ BOOL IsBlankAddress(NSString *url) {
   if (tab.closed) return;
   NSString *url = tab.url;
   if (link && tries == 0) {
-    objc_setAssociatedObject(tab, &kLinkTabOpenedAtKey, @(CACurrentMediaTime()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [LinkTabOpenings() addObject:@(CACurrentMediaTime())];
-    if (LinkTabOpenings().count > kLinkTabOpeningsKept) [LinkTabOpenings() removeObjectAtIndex:0];
+    const CFTimeInterval openedAt = CACurrentMediaTime();
+    objc_setAssociatedObject(tab, &kLinkTabOpenedAtKey, @(openedAt), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NoteLinkTabOpening(tab, openedAt);
   }
   if (link && tries == 0 && IsBlankAddress(url)) [self noteBlankLinkTab:tab];
   if ((!url.length || [url isEqualToString:@"about:blank"]) && tries < 20) {
@@ -309,9 +332,12 @@ BOOL IsBlankAddress(NSString *url) {
                tries:(int)tries {
   if (tab.closed) return;
   NSString *clicked = _tab ? [self takeNewTabLinkFor:@[ firstURL, tab.url ?: @"" ]] : nil;
-  NSNumber *appLinkNotedAt = clicked || !_tab ? nil : [self takeAppLinkTabFor:@[ firstURL, tab.url ?: @"" ] openedAt:[objc_getAssociatedObject(tab, &kLinkTabOpenedAtKey) doubleValue]];
-  const BOOL appLink = appLinkNotedAt != nil;
-  if (appLink) objc_setAssociatedObject(tab, &kAppLinkNotedAtKey, appLinkNotedAt, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  NSDictionary<NSString *, id> *appLinkNote = clicked || !_tab ? nil : [self takeAppLinkTabFor:@[ firstURL, tab.url ?: @"" ] openedAt:[objc_getAssociatedObject(tab, &kLinkTabOpenedAtKey) doubleValue]];
+  const BOOL appLink = appLinkNote != nil;
+  if (appLink && LinkTabsOpenedNear([appLinkNote[@"at"] doubleValue]) == 1) {
+    objc_setAssociatedObject(tab, &kAppLinkNoteKey, appLinkNote, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [AppLinkTabs() addObject:tab];
+  }
   if (!clicked && hidden && _tab) clicked = [self takeBlankWindowNoteFor:tab] ?: [self takeNewTabLinkNoted:kHiddenNewTabLinkSeconds];
   if (clicked && self.opensNewTabLinksInPlace && ([clicked isEqualToString:tab.url ?: @""] || IsBlankAddress(tab.url))) {
     if ([ArdiaTabRegistry takeOffered:adoptId] == tab) {
@@ -372,22 +398,21 @@ BOOL IsBlankAddress(NSString *url) {
   if (_appLinkTabs.count > kNewTabLinksKept) [_appLinkTabs removeObjectsInRange:NSMakeRange(0, _appLinkTabs.count - kNewTabLinksKept)];
 }
 
-- (nullable NSNumber *)takeAppLinkTabFor:(NSArray<NSString *> *)urls openedAt:(CFTimeInterval)openedAt {
+- (nullable NSDictionary<NSString *, id> *)takeAppLinkTabFor:(NSArray<NSString *> *)urls openedAt:(CFTimeInterval)openedAt {
   for (NSUInteger i = 0; i < _appLinkTabs.count; i++) {
-    NSNumber *notedAt = _appLinkTabs[i][@"at"];
-    if (fabs(notedAt.doubleValue - openedAt) >= kAppLinkPairSeconds || ![urls containsObject:_appLinkTabs[i][@"url"]]) continue;
+    NSDictionary<NSString *, id> *note = _appLinkTabs[i];
+    if (fabs([note[@"at"] doubleValue] - openedAt) >= kAppLinkPairSeconds || ![urls containsObject:note[@"url"]]) continue;
     [_appLinkTabs removeObjectAtIndex:i];
-    return notedAt;
+    return note;
   }
   return nil;
 }
 
-- (BOOL)closeAppLinkTab {
+- (BOOL)appLinkTabClosesOnCancel {
   ArdiaCoreTab *tab = _tab;
-  NSNumber *notedAt = tab ? objc_getAssociatedObject(tab, &kAppLinkNotedAtKey) : nil;
-  if (!notedAt || tab.closed || !tab.committedInitial || tab.canGoBack || LinkTabsOpenedNear(notedAt.doubleValue) != 1) return NO;
-  [tab close];
-  return YES;
+  NSDictionary<NSString *, id> *note = tab ? AppLinkNoteOf(tab) : nil;
+  if (!note || tab.closed || !tab.committedInitial || tab.canGoBack) return NO;
+  return IsBlankAddress(tab.url) || [tab.url isEqualToString:note[@"url"]];
 }
 
 - (nullable NSString *)takeNewTabLinkFor:(NSArray<NSString *> *)urls {

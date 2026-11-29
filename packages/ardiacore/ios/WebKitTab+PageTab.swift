@@ -142,7 +142,7 @@ extension WebKitTab: PageTab {
   func resolveAutofillPrompt(_ promptId: Int, action: String) { WebKitAutofill.shared.resolve(self, promptId: promptId, action: action) }
 
   func answerAutofillPrompt(_ promptId: Int, action: String) -> Bool { false }
-  func closeAppLinkTab() -> Bool { false }
+  func appLinkTabClosesOnCancel() -> Bool { false }
 
   func executeExtensionAction(_ extensionId: String) -> String? { nil }
 
