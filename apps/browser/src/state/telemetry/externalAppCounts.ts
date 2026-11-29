@@ -1,10 +1,13 @@
 import { externalAppCounts } from "../../platform/externalAppCounts";
+import { countFor, type ConsentToken } from "./consentPeriod";
 
 const counts = { allowed: 0, allowedAlways: 0, declined: 0, declinedClosingTab: 0 };
 
 type ExternalAppOutcome = keyof typeof counts;
 
 export const noteExternalApp = (outcome: ExternalAppOutcome) => void (counts[outcome] += 1);
+
+export const noteExternalAppClosingTab = (consent: ConsentToken | null) => countFor(consent, () => void (counts.declinedClosingTab += 1));
 
 let incomingLinksRefused = 0;
 

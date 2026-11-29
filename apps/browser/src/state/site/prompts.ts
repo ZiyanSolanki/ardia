@@ -4,7 +4,8 @@ import { patchPage, pageOf, setPopover, type AutofillPrompt, type AutofillPrompt
 import { webviews } from "../tabs/webviewHandles";
 import type { ExternalAppRequest } from "../../platform/siteSettings";
 import { currentEngineProfile, currentTab } from "../browser/current";
-import { noteExternalApp } from "../telemetry/externalAppCounts";
+import { noteExternalApp, noteExternalAppClosingTab } from "../telemetry/externalAppCounts";
+import { consentToken } from "../telemetry/client";
 import { noteExternalAppRequest } from "../telemetry/track";
 import { closeTabNow } from "../tabs/actions";
 
@@ -57,9 +58,10 @@ export function cancelExternalApp(tabId: string) {
   const linkTab = !!pageOf(tabId).externalApp?.linkTab;
   answerExternalApp(tabId, false);
   if (!linkTab) return;
+  const consent = consentToken();
   void webviews.get(tabId)?.appLinkTabClosesOnCancel?.().then((closes) => {
     if (!closes) return;
-    noteExternalApp("declinedClosingTab");
+    noteExternalAppClosingTab(consent);
     closeTabNow(tabId);
   });
 }
