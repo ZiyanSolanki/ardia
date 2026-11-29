@@ -1752,7 +1752,8 @@
         siteClick = null;
         if (!e.isTrusted || button(e) !== 0 || altKey(e) || shiftKey(e) || metaKey(e) || ctrlKey(e)) return;
         const hit = linkAt(e);
-        if (!peekable(hit)) return noteAppLinkTab(e, hit);
+        noteAppLinkTab(e, hit);
+        if (!peekable(hit)) return;
         const path = apply(composedPath, e, []);
         const forSite = !!site && timeStamp(e) === site.stamp && apply(includes, path, [site.link]);
         const link = forSite ? site.link : hit.link;

@@ -21,7 +21,6 @@ export type ExternalAppRequest = {
   message: string | null;
   remember: string | null;
   linkTab?: boolean;
-  closesTabOnCancel?: boolean;
 };
 
 export type ExternalAppAllowance = { origin: string; scheme: string; app: string | null; icon: string | null };

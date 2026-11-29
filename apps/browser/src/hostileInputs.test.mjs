@@ -1227,7 +1227,7 @@ test("a page's autoplayBlocked count, new-tab link and app link tab reach native
   assert.match(receiver, /const NSInteger count = AutoplayBlockedCount\(dict\[@"count"\]\);\n.*\n\s+if \(count > 0 && now - _autoplayBlockedAt >= 1\) \{/, "the receiver forwards only what AutoplayBlockedCount gives, once a second");
   const tab = readFileSync(new URL("ArdiaWebView+Tab.mm", ios), "utf8");
   assert.match(tab, /- \(void\)noteNewTabLink:\(NSString \*\)url blankWindow:\(BOOL\)blankWindow \{\n {2}if \(!IsWebAddress\(url\)\) return;/, "notes are kept only when IsWebAddress takes them");
-  assert.match(receiver, /\[self noteAppLinkTab:Text\(dict, @"url", 8193\)\];/, "an app link note longer than 8192 characters reaches IsAppAddress whole enough to be refused");
+  assert.match(receiver, /\[self noteAppLinkTab:\[dict\[@"url"\] isKindOfClass:NSString\.class\] \? dict\[@"url"\] : nil\];/, "an app link note reaches IsAppAddress whole, never cut short to fit");
   assert.match(tab, /- \(void\)noteAppLinkTab:\(NSString \*\)url \{\n {2}if \(!IsAppAddress\(url\)\) return;/, "app link notes are kept only when IsAppAddress takes them");
   assert.match(tab, /NSString \*url = IsWebAddress\(clicked\) && IsBlankAddress\(tab\.url\) \? clicked : tab\.url;/, "a note stands in only for a blank tab's address");
   assert.match(tab, /if \(clicked && self\.opensNewTabLinksInPlace && \(\[clicked isEqualToString:tab\.url \?: @""\] \|\| IsBlankAddress\(tab\.url\)\)\) \{/, "Little Ardia closes and replaces a tab only when it is going to the noted link or still blank");

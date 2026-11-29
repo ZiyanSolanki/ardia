@@ -305,6 +305,7 @@ export type WebViewHandle = {
   resolvePasswordPrompt(answer: PasswordPromptAnswer, edits?: { username?: string; password?: string; offer?: string }): Promise<void>;
   resolveAutofillPrompt(id: number, answer: AutofillPromptAnswer): Promise<void>;
   answerAutofillPrompt?(id: number, answer: AutofillPromptAnswer): Promise<boolean>;
+  closeAppLinkTab?(): Promise<boolean>;
   executeExtensionAction(extensionId: string): Promise<ExtensionActionResult | null>;
 
   resolveDisplayMedia(id: string, sourceId: string | null, audio?: boolean): Promise<void>;
@@ -327,12 +328,14 @@ export type WebViewNativeHandle = Omit<
   | "loadUrl"
   | "resolvePasswordPrompt"
   | "answerAutofillPrompt"
+  | "closeAppLinkTab"
   | "discard"
   | "requestPictureInPicture"
   | "takeControlPress"
 > & {
   readonly nativeTag: number | null;
   answerAutofillPrompt(id: number, answer: string): Promise<boolean>;
+  closeAppLinkTab(): Promise<boolean>;
   requestPictureInPicture(clickAt: number, control: number): Promise<boolean>;
   takeControlPress(clickAt: number, control: number): Promise<boolean>;
   evaluate(code: string): Promise<string | null>;

@@ -6,9 +6,6 @@ import type { ExternalAppRequest } from "../../platform/siteSettings";
 import { currentEngineProfile, currentTab } from "../browser/current";
 import { noteExternalApp } from "../telemetry/externalAppCounts";
 import { noteExternalAppRequest } from "../telemetry/track";
-import { closeTabNow } from "../tabs/actions";
-import { liveOf } from "../tabs/tabLive";
-import { isBlankAddress } from "../tabs/pendingAddress";
 
 async function shouldPromptForPopups(profile: string, origin: string): Promise<boolean> {
   try {
@@ -56,13 +53,9 @@ export function answerExternalApp(tabId: string, open: boolean, remember = false
 }
 
 export function cancelExternalApp(tabId: string) {
-  const request = pageOf(tabId).externalApp;
-  const url = currentTab(tabId)?.url ?? "";
-  const closesTab = !!request?.closesTabOnCancel && !liveOf(tabId).canGoBack && (isBlankAddress(url) || url === request.url);
+  const linkTab = !!pageOf(tabId).externalApp?.linkTab;
   answerExternalApp(tabId, false);
-  if (!closesTab) return;
-  noteExternalApp("declinedClosingTab");
-  closeTabNow(tabId);
+  if (linkTab) void webviews.get(tabId)?.closeAppLinkTab?.().then((closed) => closed && noteExternalApp("declinedClosingTab"));
 }
 
 export function answerPasswordPrompt(tabId: string, action: PasswordPromptAnswer, username?: string, shown?: PasswordPrompt) {

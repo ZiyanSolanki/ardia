@@ -80,6 +80,7 @@ export function webViewHandle(native: { readonly current: WebViewNativeHandle | 
       call(undefined, (n) => n.resolvePasswordPrompt(answer, edits?.username ?? null, edits?.password ?? null)),
     resolveAutofillPrompt: (id, answer) => call(undefined, (n) => n.resolveAutofillPrompt(id, answer)),
     answerAutofillPrompt: (id, answer) => call(false, (n) => n.answerAutofillPrompt(id, answer)),
+    closeAppLinkTab: () => call(false, (n) => n.closeAppLinkTab()),
     executeExtensionAction: (extensionId) => call(null, (n) => n.executeExtensionAction(extensionId)),
     resolveDisplayMedia: (id, sourceId, audio = false) => call(undefined, (n) => n.resolveDisplayMedia(id, sourceId, audio)),
     mediaCaptureSourceId: () => call(null, (n) => n.mediaCaptureSourceId()),

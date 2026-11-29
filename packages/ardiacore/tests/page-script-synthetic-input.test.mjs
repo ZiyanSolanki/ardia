@@ -13,6 +13,7 @@ const FIXTURE = `<!doctype html><body style="margin:0">
 <button id="share" style="position:absolute;left:0;top:200px;width:300px;height:60px" onclick="navigator.mediaDevices.getDisplayMedia({ video: true }).catch(() => {})">share</button>
 <a id="app" href="ardia-fixture-app://album/1" target="_blank" style="position:absolute;left:0;top:300px;width:300px;height:60px;display:block">app</a>
 <a id="named" href="ardia-fixture-app://album/2" target="_blank" onclick="this.target = 'named'" style="position:absolute;left:0;top:400px;width:300px;height:60px;display:block">named</a>
+<a id="swapped" href="https://elsewhere.test/swapped" target="_blank" onclick="this.href = 'ardia-fixture-app://album/3'" style="position:absolute;left:400px;top:0;width:300px;height:60px;display:block">swapped</a>
 </body>`;
 
 async function openFixture(browser) {
@@ -99,6 +100,9 @@ test("the same harness sees real input reach each gated message, so the silence 
   await page.mouse.click(20, 430);
   await settle(page);
   assert.deepEqual(await gestures(run), [], "R1: no note once the page's own handler sent the link to a named window it can reach");
+  await page.mouse.click(420, 20);
+  await settle(page);
+  assert.deepEqual(await gestures(run), ['appLinkTab {"url":"ardia-fixture-app://album/3"}'], "R11: a link the page's handler points at another app gets its note");
   await page.mouse.click(20, 230);
   await settle(page);
   assert.deepEqual((await gestures(run)).map((g) => g.split(" ")[0]), ["displayMedia"], "a real click that asks to share the screen goes through Ardia's picker shim");
