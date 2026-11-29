@@ -2,7 +2,7 @@ import type { BrowserState, HydrateData } from "../../browser/src/state/browser/
 import { cloneSessionValue, sessionItemIdentity, shareSessionValue } from "./hostSessionMerge.ts";
 import { parseSettingsMeta } from "../../browser/src/state/settings/settings";
 
-const tables = ["profiles", "windows", "tabs", "groups", "splits", "parkedPins", "pinChoices", "pinSync", "folderLooks"] as const;
+const tables = ["profiles", "windows", "tabs", "groups", "splits", "parkedPins", "pinChoices", "pinSync"] as const;
 const lists = ["profileOrder", "windowOrder", "orphanedProfileData", "closedTabs", "closedWindows", "closedGroups", "deletedGroups", "cleanedTabs"] as const;
 const transientTabKeys = ["page"];
 
@@ -49,6 +49,8 @@ export function sessionStatePatch(state: BrowserState, local: HydrateData, merge
   if (settings !== state.settings) patch.settings = settings;
   const settingsMeta = merged.settingsMeta ? shareSessionValue(state.settingsMeta, parseSettingsMeta(merged.settingsMeta)) : state.settingsMeta;
   if (settingsMeta !== state.settingsMeta) patch.settingsMeta = settingsMeta;
+  const folderLooks = shareSessionValue(state.folderLooks, merged.folderLooks ?? state.folderLooks);
+  if (folderLooks !== state.folderLooks) patch.folderLooks = folderLooks;
   if (merged.topAppsMerged !== undefined && merged.topAppsMerged !== state.topAppsMerged) patch.topAppsMerged = merged.topAppsMerged;
   if (merged.syncMark !== undefined && merged.syncMark !== state.syncMark) patch.syncMark = merged.syncMark;
   return patch as Partial<BrowserState>;
