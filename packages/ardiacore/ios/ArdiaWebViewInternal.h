@@ -239,6 +239,8 @@ typedef NS_ENUM(NSInteger, ArdiaTransfer) {
                     tries:(int)tries;
 - (void)noteNewTabLink:(nullable NSString *)url blankWindow:(BOOL)blankWindow;
 - (void)noteAppLinkTab:(nullable NSString *)url;
+- (void)noteLinkTabOpening:(ArdiaCoreTab *)tab;
+- (BOOL)markAppLinkTab:(ArdiaCoreTab *)tab urls:(NSArray<NSString *> *)urls;
 - (void)tabRemovedFromWindow:(ArdiaCoreWindow *)window;
 - (void)tabActivatedByChrome:(BOOL)chromes;
 - (void)devToolsChanged:(NSView *)devToolsView;
@@ -414,6 +416,7 @@ extern const NSEventMask kRevealInputMask;
 NSString *ReactTagOf(NSView *view);
 NSView *RenderWidgetIn(NSView *page);
 NSArray *FrameMarkOf(NSView *widget);
+BOOL IsCleanAddress(NSString *_Nullable url);
 
 template <typename T>
 T *Field(NSDictionary *d, NSString *key) {

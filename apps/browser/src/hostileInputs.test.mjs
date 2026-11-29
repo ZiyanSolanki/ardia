@@ -1228,7 +1228,7 @@ test("a page's autoplayBlocked count, new-tab link and app link tab reach native
   const tab = readFileSync(new URL("ArdiaWebView+Tab.mm", ios), "utf8");
   assert.match(tab, /- \(void\)noteNewTabLink:\(NSString \*\)url blankWindow:\(BOOL\)blankWindow \{\n {2}if \(!IsWebAddress\(url\)\) return;/, "notes are kept only when IsWebAddress takes them");
   assert.match(receiver, /\[self noteAppLinkTab:\[dict\[@"url"\] isKindOfClass:NSString\.class\] \? dict\[@"url"\] : nil\];/, "an app link note reaches IsAppAddress whole, never cut short to fit");
-  assert.match(tab, /- \(void\)noteAppLinkTab:\(NSString \*\)url \{\n {2}if \(!IsAppAddress\(url\)\) return;/, "app link notes are kept only when IsAppAddress takes them");
+  assert.match(readFileSync(new URL("ArdiaWebView+AppLinkTabs.mm", ios), "utf8"), /- \(void\)noteAppLinkTab:\(NSString \*\)url \{\n {2}if \(!IsAppAddress\(url\)\) return;/, "app link notes are kept only when IsAppAddress takes them");
   assert.match(tab, /NSString \*url = IsWebAddress\(clicked\) && IsBlankAddress\(tab\.url\) \? clicked : tab\.url;/, "a note stands in only for a blank tab's address");
   assert.match(tab, /if \(clicked && self\.opensNewTabLinksInPlace && \(\[clicked isEqualToString:tab\.url \?: @""\] \|\| IsBlankAddress\(tab\.url\)\)\) \{/, "Little Ardia closes and replaces a tab only when it is going to the noted link or still blank");
   const scratch = mkdtempSync(join(tmpdir(), "ardia-receivers-"));
@@ -1240,7 +1240,7 @@ test("a page's autoplayBlocked count, new-tab link and app link tab reach native
 #include <cmath>
 ${slice("ArdiaWebView+PageMessages.mm", "static NSInteger AutoplayBlockedCount(id value) {")}
 ${slice("ArdiaWebView+Tab.mm", "BOOL IsCleanAddress(NSString *url) {")}
-${slice("ArdiaWebView+Tab.mm", "BOOL IsAppAddress(NSString *url) {")}
+${slice("ArdiaWebView+AppLinkTabs.mm", "BOOL IsAppAddress(NSString *url) {")}
 ${slice("ArdiaWebView+Tab.mm", "BOOL IsWebAddress(NSString *url) {")}
 ${slice("ArdiaWebView+Tab.mm", "BOOL IsBlankAddress(NSString *url) {")}
 int main(int argc, char **argv) {

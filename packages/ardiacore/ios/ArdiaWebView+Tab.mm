@@ -11,66 +11,12 @@ namespace {
 const char kPageReportsKey = 0;
 const char kPopupTabKey = 0;
 const char kBlankLinkTabKey = 0;
-const char kLinkTabOpenedAtKey = 0;
-const char kAppLinkNoteKey = 0;
-const CFTimeInterval kAppLinkPairSeconds = 0.5;
-const CFTimeInterval kLinkTabOpeningsKeptSeconds = 2;
-
-NSMutableArray<NSNumber *> *LinkTabOpenings() {
-  static NSMutableArray<NSNumber *> *openings = [NSMutableArray array];
-  return openings;
-}
-
-NSHashTable<ArdiaCoreTab *> *AppLinkTabs() {
-  static NSHashTable<ArdiaCoreTab *> *tabs = [NSHashTable weakObjectsHashTable];
-  return tabs;
-}
-
-NSDictionary<NSString *, id> *AppLinkNoteOf(ArdiaCoreTab *tab) {
-  return objc_getAssociatedObject(tab, &kAppLinkNoteKey);
-}
-
-void ForgetAppLinkNote(ArdiaCoreTab *tab) {
-  objc_setAssociatedObject(tab, &kAppLinkNoteKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  [AppLinkTabs() removeObject:tab];
-}
-
-void NoteLinkTabOpening(ArdiaCoreTab *tab, CFTimeInterval at) {
-  [LinkTabOpenings() filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSNumber *opened, NSDictionary *bindings) {
-                       return at - opened.doubleValue < kLinkTabOpeningsKeptSeconds;
-                     }]];
-  [LinkTabOpenings() addObject:@(at)];
-  for (ArdiaCoreTab *marked in AppLinkTabs().allObjects)
-    if (marked != tab && fabs([AppLinkNoteOf(marked)[@"at"] doubleValue] - at) < kAppLinkPairSeconds) ForgetAppLinkNote(marked);
-}
-
-NSUInteger LinkTabsOpenedNear(CFTimeInterval at) {
-  NSUInteger near = 0;
-  for (NSNumber *opened in LinkTabOpenings())
-    if (fabs(opened.doubleValue - at) < kAppLinkPairSeconds) near++;
-  return near;
-}
 BOOL gLittleArdiaOpensNewTabLinks = NO;
 BOOL gPopupsOpenAsTabs = NO;
 const CFTimeInterval kNewTabLinkSeconds = 2;
 const NSUInteger kNewTabLinksKept = 4;
 const int kNewTabLinkTries = 8;
 const CFTimeInterval kHiddenNewTabLinkSeconds = 1;
-
-BOOL IsCleanAddress(NSString *url) {
-  if (![url isKindOfClass:NSString.class] || !url.length || url.length > 8192) return NO;
-  NSMutableCharacterSet *refused = [NSMutableCharacterSet whitespaceAndNewlineCharacterSet];
-  [refused formUnionWithCharacterSet:NSCharacterSet.controlCharacterSet];
-  [refused formUnionWithCharacterSet:NSCharacterSet.illegalCharacterSet];
-  return [url rangeOfCharacterFromSet:refused].location == NSNotFound;
-}
-
-BOOL IsAppAddress(NSString *url) {
-  if (!IsCleanAddress(url)) return NO;
-  NSString *scheme = [NSURL URLWithString:url].scheme.lowercaseString;
-  NSSet<NSString *> *pageSchemes = [NSSet setWithArray:@[ @"http", @"https", @"javascript", @"about", @"data", @"blob", @"file", @"filesystem" ]];
-  return scheme.length > 0 && ![pageSchemes containsObject:scheme];
-}
 
 BOOL IsWebAddress(NSString *url) {
   if (!IsCleanAddress(url)) return NO;
@@ -83,6 +29,18 @@ BOOL IsWebAddress(NSString *url) {
 BOOL IsBlankAddress(NSString *url) {
   return !url.length || [url isEqualToString:@"about:blank"];
 }
+}
+
+namespace ardia_web_view {
+
+BOOL IsCleanAddress(NSString *url) {
+  if (![url isKindOfClass:NSString.class] || !url.length || url.length > 8192) return NO;
+  NSMutableCharacterSet *refused = [NSMutableCharacterSet whitespaceAndNewlineCharacterSet];
+  [refused formUnionWithCharacterSet:NSCharacterSet.controlCharacterSet];
+  [refused formUnionWithCharacterSet:NSCharacterSet.illegalCharacterSet];
+  return [url rangeOfCharacterFromSet:refused].location == NSNotFound;
+}
+
 }
 
 @interface ArdiaStashedPageReports : NSObject {
@@ -307,11 +265,7 @@ BOOL IsBlankAddress(NSString *url) {
                     tries:(int)tries {
   if (tab.closed) return;
   NSString *url = tab.url;
-  if (link && tries == 0) {
-    const CFTimeInterval openedAt = CACurrentMediaTime();
-    objc_setAssociatedObject(tab, &kLinkTabOpenedAtKey, @(openedAt), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    NoteLinkTabOpening(tab, openedAt);
-  }
+  if (link && tries == 0) [self noteLinkTabOpening:tab];
   if (link && tries == 0 && IsBlankAddress(url)) [self noteBlankLinkTab:tab];
   if ((!url.length || [url isEqualToString:@"about:blank"]) && tries < 20) {
     __weak ArdiaWebView *weakSelf = self;
@@ -332,12 +286,7 @@ BOOL IsBlankAddress(NSString *url) {
                tries:(int)tries {
   if (tab.closed) return;
   NSString *clicked = _tab ? [self takeNewTabLinkFor:@[ firstURL, tab.url ?: @"" ]] : nil;
-  NSDictionary<NSString *, id> *appLinkNote = clicked || !_tab ? nil : [self takeAppLinkTabFor:@[ firstURL, tab.url ?: @"" ] openedAt:[objc_getAssociatedObject(tab, &kLinkTabOpenedAtKey) doubleValue]];
-  const BOOL appLink = appLinkNote != nil;
-  if (appLink && LinkTabsOpenedNear([appLinkNote[@"at"] doubleValue]) == 1) {
-    objc_setAssociatedObject(tab, &kAppLinkNoteKey, appLinkNote, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [AppLinkTabs() addObject:tab];
-  }
+  const BOOL appLink = !clicked && _tab && [self markAppLinkTab:tab urls:@[ firstURL, tab.url ?: @"" ]];
   if (!clicked && hidden && _tab) clicked = [self takeBlankWindowNoteFor:tab] ?: [self takeNewTabLinkNoted:kHiddenNewTabLinkSeconds];
   if (clicked && self.opensNewTabLinksInPlace && ([clicked isEqualToString:tab.url ?: @""] || IsBlankAddress(tab.url))) {
     if ([ArdiaTabRegistry takeOffered:adoptId] == tab) {
@@ -385,34 +334,6 @@ BOOL IsBlankAddress(NSString *url) {
   if (!_newTabLinks) _newTabLinks = [NSMutableArray array];
   [_newTabLinks addObject:@{@"url" : url, @"at" : @(CACurrentMediaTime())}];
   if (_newTabLinks.count > kNewTabLinksKept) [_newTabLinks removeObjectsInRange:NSMakeRange(0, _newTabLinks.count - kNewTabLinksKept)];
-}
-
-- (void)noteAppLinkTab:(NSString *)url {
-  if (!IsAppAddress(url)) return;
-  const CFTimeInterval now = CACurrentMediaTime();
-  [_appLinkTabs filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *link, NSDictionary *bindings) {
-                  return now - [link[@"at"] doubleValue] < kNewTabLinkSeconds;
-                }]];
-  if (!_appLinkTabs) _appLinkTabs = [NSMutableArray array];
-  [_appLinkTabs addObject:@{@"url" : url, @"at" : @(now)}];
-  if (_appLinkTabs.count > kNewTabLinksKept) [_appLinkTabs removeObjectsInRange:NSMakeRange(0, _appLinkTabs.count - kNewTabLinksKept)];
-}
-
-- (nullable NSDictionary<NSString *, id> *)takeAppLinkTabFor:(NSArray<NSString *> *)urls openedAt:(CFTimeInterval)openedAt {
-  for (NSUInteger i = 0; i < _appLinkTabs.count; i++) {
-    NSDictionary<NSString *, id> *note = _appLinkTabs[i];
-    if (fabs([note[@"at"] doubleValue] - openedAt) >= kAppLinkPairSeconds || ![urls containsObject:note[@"url"]]) continue;
-    [_appLinkTabs removeObjectAtIndex:i];
-    return note;
-  }
-  return nil;
-}
-
-- (BOOL)appLinkTabClosesOnCancel {
-  ArdiaCoreTab *tab = _tab;
-  NSDictionary<NSString *, id> *note = tab ? AppLinkNoteOf(tab) : nil;
-  if (!note || tab.closed || !tab.committedInitial || tab.canGoBack) return NO;
-  return IsBlankAddress(tab.url) || [tab.url isEqualToString:note[@"url"]];
 }
 
 - (nullable NSString *)takeNewTabLinkFor:(NSArray<NSString *> *)urls {
