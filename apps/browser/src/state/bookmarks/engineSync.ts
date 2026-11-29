@@ -11,7 +11,7 @@ import { engineProfiles } from "../profiles/engineProfiles";
 import { onProfilesOpened, onProfilesUnloaded, openedEngineProfiles, openProfile, profileOpened } from "../profiles/profileLoading";
 import { migrateLegacyFile } from "../app/legacyFiles";
 import { noteBookmarkSyncDiff } from "../telemetry/bookmarkMoves";
-import { consentToken } from "../telemetry/client";
+import { consentToken, type ConsentToken } from "../telemetry/client";
 import { warnFor } from "../telemetry/logs";
 import { withDeadline } from "../../lib/deadline";
 import { isFields } from "../../lib/decode";
@@ -106,7 +106,7 @@ async function sendOps(engine: string, ops: BookmarkOp[]): Promise<boolean> {
   }
 }
 
-async function readTree(engine: string, state: EngineState) {
+async function readTree(engine: string, state: EngineState, consent: ConsentToken | null) {
   const unloads = state.unloads;
   const left = () => state.unloads !== unloads || !isCurrent(engine, state);
   await watchBookmarks(engine);
@@ -120,14 +120,14 @@ async function readTree(engine: string, state: EngineState) {
   state.shadow = fetched;
   state.shown = null;
   adopt(engine, merged);
-  if (!edits.length) return pruneGoneLooks(engine, (id) => !fetched.nodes.has(id));
+  if (!edits.length) return pruneGoneLooks(engine, (id) => !fetched.nodes.has(id), consent);
   const sent = await sendOps(engine, edits);
   if (state.unloads !== unloads) return;
   if (sent) state.shadow = merged;
   else state.needRead = true;
 }
 
-async function pushTree(engine: string, state: EngineState) {
+async function pushTree(engine: string, state: EngineState, consent: ConsentToken | null) {
   if (!state.shadow) return;
   const desired = flatFromStore(store().bookmarks, engine);
   if (!desired.nodes.size) return;
@@ -138,7 +138,7 @@ async function pushTree(engine: string, state: EngineState) {
   const unloads = state.unloads;
   const sent = await sendOps(engine, ops);
   if (state.unloads !== unloads || !isCurrent(engine, state)) return;
-  if (sent) confirmWritten(state, engine, desired);
+  if (sent) confirmWritten(state, engine, desired, consent);
   else state.needRead = true;
 }
 
@@ -153,10 +153,10 @@ function work(engine: string) {
         if (state.needRead) {
           state.needRead = false;
           state.needPush = false;
-          await readTree(engine, state);
+          await readTree(engine, state, consent);
         } else {
           state.needPush = false;
-          await pushTree(engine, state);
+          await pushTree(engine, state, consent);
         }
       }
     } catch (error) {
