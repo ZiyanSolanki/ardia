@@ -1,5 +1,5 @@
 import type { HydrateData } from "../browser/store";
-import type { BrowserWindow, ClosedWindow, FolderLook, ParkedPins, Profile, SplitView, Tab } from "../browser/types";
+import type { BrowserWindow, ClosedWindow, ParkedPins, Profile, SplitView, Tab } from "../browser/types";
 import { parseSaved, type Migrations, type SavedObject } from "../../lib/savedDocument";
 import { sessionWithCleanUpMinutes } from "../settings/cleanUpAfter";
 import { parseSettingsMeta, sessionWithNewTabLinksInLittleArdia, sessionWithSettingsMeta, sessionWithUnreadCountsOffByDefault } from "../settings/settings";
@@ -10,6 +10,7 @@ import { isOwnId, pageFromDisk, pinFromDisk, sessionRowsMisfiled, splitsChecked,
 import { profilesKeepingLegacyDots } from "../profiles/switcherMark";
 import { profilesWithOwnLooks } from "../../lib/presetLook";
 import { layoutDrops } from "../browser/hydratedLayout";
+import { folderLooksFrom } from "../groups/folderLooks";
 
 export const SESSION_VERSION = 11;
 const onListedRows = (migrations: Migrations): Migrations =>
@@ -23,9 +24,6 @@ export const rows = <T,>(v: unknown, ok: (o: SavedObject) => boolean): T[] => (A
 const byProfile = <T,>(v: unknown, ok: (o: SavedObject) => boolean = () => true): Record<string, T> =>
   (isFields(v) ? Object.fromEntries(Object.entries(v).filter(([key, o]) => isOwnId(key) && isFields(o) && ok(o))) : {}) as Record<string, T>;
 export const savedProfileRows = (v: unknown) => byProfile<Profile>(v, profileOk);
-const nullOrString = (v: unknown) => v === null || isString(v);
-const folderLooksFromDisk = (v: unknown): Record<string, FolderLook> =>
-  isFields(v) ? Object.fromEntries(Object.entries(v).filter(([id, o]) => isOwnId(id) && isFields(o) && nullOrString(o.icon) && nullOrString(o.color)).map(([id, o]) => [id, { icon: o.icon, color: o.color } as FolderLook])) : {};
 const byId = <T extends { id: string }>(list: T[]) => Object.fromEntries(list.map((x) => [x.id, x]));
 
 const windowOk = (o: SavedObject) => ownIds(o, ["id", "profileId"]) && isStringList(o.tabIds) && isFields(o.activeTabIds) && Object.values(o.activeTabIds).every(isString);
@@ -96,7 +94,7 @@ export function sessionFromSaved(saved: SavedObject): SavedSession {
     syncMark: typeof raw.syncMark === "string" ? raw.syncMark : undefined,
     closedGroups: rows(raw.closedGroups, tabListOk),
     deletedGroups: rows(raw.deletedGroups, tabListOk),
-    folderLooks: folderLooksFromDisk(raw.folderLooks),
+    folderLooks: folderLooksFrom(raw.folderLooks),
     cleanedTabs: rows(raw.cleanedTabs, closedTabOk),
   };
 }

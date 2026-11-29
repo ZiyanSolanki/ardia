@@ -6,6 +6,7 @@ const { addFolderToSidebar, allArcHolders, restorableArcHolder, restoreArcFolder
 const { importArcSpace } = await import("../import/apply.ts");
 const { sidebarEntries } = await import("../sidebar/entries.ts");
 const { bookmarkDraft, withDraftGroups } = await import("./draftGroups.ts");
+const { symbolIcon } = await import("../../lib/customIcon.ts");
 
 const S = () => useBrowser.getState();
 const P = "default";
@@ -74,14 +75,14 @@ test("a group moved to the Bookmarks Bar comes back with its own icons and color
   const { w, bar } = start();
   const [g] = addFolderToSidebar(folderTree(bar, "Work"), w);
   const sub = Object.values(S().groups).find((x) => x.parentId === g).id;
-  S().updateGroup(g, { icon: "star.fill", color: "blue" });
-  S().updateGroup(sub, { icon: "book" });
+  S().updateGroup(g, { icon: symbolIcon("star.fill"), color: "blue" });
+  S().updateGroup(sub, { icon: symbolIcon("book") });
   S().moveGroupToBookmarksBar(g);
   const filed = S().bookmarks.nodes[bar].children.at(-1);
   const [back] = addFolderToSidebar(filed, w);
   const backSub = Object.values(S().groups).find((x) => x.parentId === back);
-  assert.deepEqual([S().groups[back].icon, S().groups[back].color], ["star.fill", "blue"]);
-  assert.deepEqual([backSub.icon, backSub.color], ["book", null]);
+  assert.deepEqual([S().groups[back].icon, S().groups[back].color], [symbolIcon("star.fill"), "blue"]);
+  assert.deepEqual([backSub.icon, backSub.color], [symbolIcon("book"), null]);
 });
 
 test("Restore Arc Folders as Groups unwraps the holder into top-level pinned groups and deletes it", () => {

@@ -1,4 +1,5 @@
 import { create, type StateCreator, type StoreApi, type UseBoundStore } from "zustand";
+import { folderLooksFrom } from "../groups/folderLooks";
 import { withRetiredDefaults } from "../settings/retiredDefaults";
 import { withTabSwitcherModes } from "../settings/tabSwitcherUpgrade";
 import { setHeldReportsTransaction } from "../../platform/nativeEvents";
@@ -163,7 +164,7 @@ const createdBrowser = create<BrowserState>()(actionsApart(transactions.middlewa
       syncMark: data.syncMark ?? "",
       closedGroups: data.closedGroups ?? [],
       deletedGroups: keptDeletedGroups(data.deletedGroups ?? []),
-      folderLooks: data.folderLooks ?? {},
+      folderLooks: folderLooksFrom(data.folderLooks),
       cleanedTabs: keptCleanedTabs((data.cleanedTabs ?? []).filter((c) => !isIncognitoProfile(c.tab.profileId))),
       privateCleanedTabs: {},
       privateSiteMutes: {},
