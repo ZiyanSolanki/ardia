@@ -1,3 +1,6 @@
+import type { ConsentToken } from "./choice";
+import { consentOrNow, countFor } from "./countFor";
+
 let moves = 0;
 let moved = 0;
 let slowestSyncMs = 0;
@@ -12,8 +15,8 @@ export function noteBookmarkSyncDiff(ms: number) {
   if (ms > slowestSyncMs) slowestSyncMs = ms;
 }
 
-export function noteFolderLooksRestored(count: number) {
-  folderLooksRestored += count;
+export function noteFolderLooksRestored(count: number, consent?: ConsentToken | null) {
+  countFor(consentOrNow(consent), () => void (folderLooksRestored += count));
 }
 
 export function takeBookmarkMoveCounts() {

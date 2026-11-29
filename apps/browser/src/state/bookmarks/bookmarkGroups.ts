@@ -5,6 +5,7 @@ import { isRegularWindow, mainWindowFor } from "../windows/small";
 import { showToast } from "../app/toasts";
 import { bookmarkRoots, type BookmarkOwners } from "./bookmarks";
 import { noteFolderLooksRestored } from "../telemetry/bookmarkMoves";
+import type { ConsentToken } from "../telemetry/choice";
 import { descendantIds } from "../groups/groupNesting";
 
 const ARC_HOLDER = " (Arc)";
@@ -34,20 +35,19 @@ export function makesGroup(s: Pick<BrowserState, "bookmarks">, folderId: string)
   return !!draft && hasLinks(draft);
 }
 
-export function addFolderToSidebar(folderId: string, windowId: string | null): string[] {
+export function addFolderToSidebar(folderId: string, windowId: string | null, consent?: ConsentToken | null): string[] {
   const s = useBrowser.getState();
   const draft = bookmarkDraft(s.bookmarks, folderId, s.folderLooks);
   if (!draft) return [];
   const { made } = addGroupsFromDrafts(profileOfWindow(windowId), [draft], windowId);
-  noteLookedGroups(made);
+  noteFolderLooksRestored(lookedGroups(made), consent);
   return made;
 }
 
-function noteLookedGroups(made: string[]) {
+function lookedGroups(made: string[]): number {
   const { groups } = useBrowser.getState();
   const ids = made.flatMap((id) => [id, ...descendantIds(groups, id)]);
-  const looked = ids.filter((id) => groups[id]?.icon || groups[id]?.color).length;
-  if (looked) noteFolderLooksRestored(looked);
+  return ids.filter((id) => groups[id]?.icon || groups[id]?.color).length;
 }
 
 function holderProfile(s: BookmarkOwners, folderId: string, prefer?: string): string | undefined {
@@ -78,7 +78,7 @@ function carriedOver(b: BrowserState["bookmarks"], id: string, carried: Set<stri
   return node.children.length && parts.every((p) => p.whole) ? { whole: true, ids: [id] } : { whole: false, ids: parts.flatMap((p) => p.ids) };
 }
 
-export function restoreArcFolders(holderId: string, windowId: string | null): string[] {
+export function restoreArcFolders(holderId: string, windowId: string | null, consent?: ConsentToken | null): string[] {
   const s = useBrowser.getState();
   const owner = holderProfile(s, holderId, windowId ? profileOfWindow(windowId) : undefined);
   if (!owner) return [];
@@ -87,7 +87,7 @@ export function restoreArcFolders(holderId: string, windowId: string | null): st
   const folders = holder?.kind === "folder" ? holder.children.filter((id) => makesGroup(s, id)) : [];
   const near = windowId && s.windows[windowId]?.profileId === profileId ? windowId : null;
   const { made, carried } = addGroupsFromDrafts(profileId, folders.map((id) => bookmarkDraft(s.bookmarks, id, s.folderLooks)!), near, { collapsed: true });
-  noteLookedGroups(made);
+  noteFolderLooksRestored(lookedGroups(made), consent);
   const b = useBrowser.getState();
   b.removeBookmarks(folders.flatMap((id) => carriedOver(b.bookmarks, id, carried).ids));
   const left = useBrowser.getState().bookmarks.nodes[holderId];
