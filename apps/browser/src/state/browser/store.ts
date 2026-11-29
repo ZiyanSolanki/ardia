@@ -66,6 +66,7 @@ export type HydrateData = Partial<
     | "syncMark"
     | "closedGroups"
     | "deletedGroups"
+    | "folderLooks"
     | "cleanedTabs"
     | "downloads"
     | "settings"
@@ -162,6 +163,7 @@ const createdBrowser = create<BrowserState>()(actionsApart(transactions.middlewa
       syncMark: data.syncMark ?? "",
       closedGroups: data.closedGroups ?? [],
       deletedGroups: keptDeletedGroups(data.deletedGroups ?? []),
+      folderLooks: data.folderLooks ?? {},
       cleanedTabs: keptCleanedTabs((data.cleanedTabs ?? []).filter((c) => !isIncognitoProfile(c.tab.profileId))),
       privateCleanedTabs: {},
       privateSiteMutes: {},

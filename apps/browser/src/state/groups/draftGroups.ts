@@ -3,7 +3,7 @@ import { insertAll, nestGroups, orderSections, syncGroupOrder } from "./groups";
 import { markPinned } from "../pins/pinChoices";
 import { isIncognitoProfile, makeTab, newId } from "../browser/model";
 import { openPages, pageKey, pinnedPages } from "../tabs/pageKeys";
-import type { BookmarkFolder, Bookmarks, GroupColor } from "../browser/types";
+import type { BookmarkFolder, Bookmarks, FolderLook, GroupColor } from "../browser/types";
 import { isWebPageUrl } from "../../lib/url";
 import { pinnedGroupMembers } from "../browser/structure";
 import { ASLEEP, IDLE } from "../tabs/pageSession";
@@ -26,16 +26,20 @@ export const MAX_DRAFT_LINKS = 5000;
 export const opens = (url: string | undefined): url is string => !!url && isWebPageUrl(url);
 export const hasLinks = (d: GroupDraft): boolean => !!d.children?.some((c) => (c.url ? opens(c.url) : hasLinks(c)));
 
-export function bookmarkDraft(b: Bookmarks, folderId: string): GroupDraft | null {
+export function bookmarkDraft(b: Bookmarks, folderId: string, looks: Record<string, FolderLook> = {}): GroupDraft | null {
   const node = b.nodes[folderId];
   if (node?.kind !== "folder") return null;
+  const lookOf = (id: string): Pick<GroupDraft, "icon" | "color"> => {
+    const look = Object.hasOwn(looks, id) ? looks[id] : undefined;
+    return { ...(look?.icon ? { icon: look.icon } : {}), ...(look?.color ? { color: look.color } : {}) };
+  };
   const walk = (folder: BookmarkFolder): GroupDraft[] =>
     folder.children.flatMap((c): GroupDraft[] => {
       const n = b.nodes[c];
       if (!n) return [];
-      return n.kind === "url" ? [{ id: n.id, title: n.title, url: n.url }] : [{ id: n.id, title: n.title, children: walk(n) }];
+      return n.kind === "url" ? [{ id: n.id, title: n.title, url: n.url }] : [{ id: n.id, title: n.title, ...lookOf(n.id), children: walk(n) }];
     });
-  return { id: node.id, title: node.title, children: walk(node) };
+  return { id: node.id, title: node.title, ...lookOf(node.id), children: walk(node) };
 }
 
 export type DraftGroupOptions = { collapsed?: boolean; pinned?: boolean };

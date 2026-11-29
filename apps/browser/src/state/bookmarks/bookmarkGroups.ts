@@ -4,6 +4,7 @@ import { bookmarkProfileId, plural } from "../browser/model";
 import { isRegularWindow, mainWindowFor } from "../windows/small";
 import { showToast } from "../app/toasts";
 import { bookmarkRoots, type BookmarkOwners } from "./bookmarks";
+import { noteFolderLooksRestored } from "../telemetry/bookmarkMoves";
 
 const ARC_HOLDER = " (Arc)";
 
@@ -34,8 +35,17 @@ export function makesGroup(s: Pick<BrowserState, "bookmarks">, folderId: string)
 
 export function addFolderToSidebar(folderId: string, windowId: string | null): string[] {
   const s = useBrowser.getState();
-  const draft = bookmarkDraft(s.bookmarks, folderId);
-  return draft ? addGroupsFromDrafts(profileOfWindow(windowId), [draft], windowId).made : [];
+  const draft = bookmarkDraft(s.bookmarks, folderId, s.folderLooks);
+  if (!draft) return [];
+  const { made } = addGroupsFromDrafts(profileOfWindow(windowId), [draft], windowId);
+  if (made.length) noteFolderLooksRestored(lookedGroups(useBrowser.getState(), made));
+  return made;
+}
+
+function lookedGroups(s: BrowserState, made: string[]): number {
+  const ids = new Set(made);
+  for (const g of Object.values(s.groups)) if (g.parentId && ids.has(g.parentId)) ids.add(g.id);
+  return [...ids].filter((id) => s.groups[id]?.icon || s.groups[id]?.color).length;
 }
 
 function holderProfile(s: BookmarkOwners, folderId: string, prefer?: string): string | undefined {
@@ -74,7 +84,7 @@ export function restoreArcFolders(holderId: string, windowId: string | null): st
   const holder = s.bookmarks.nodes[holderId];
   const folders = holder?.kind === "folder" ? holder.children.filter((id) => makesGroup(s, id)) : [];
   const near = windowId && s.windows[windowId]?.profileId === profileId ? windowId : null;
-  const { made, carried } = addGroupsFromDrafts(profileId, folders.map((id) => bookmarkDraft(s.bookmarks, id)!), near, { collapsed: true });
+  const { made, carried } = addGroupsFromDrafts(profileId, folders.map((id) => bookmarkDraft(s.bookmarks, id, s.folderLooks)!), near, { collapsed: true });
   const b = useBrowser.getState();
   b.removeBookmarks(folders.flatMap((id) => carriedOver(b.bookmarks, id, carried).ids));
   const left = useBrowser.getState().bookmarks.nodes[holderId];

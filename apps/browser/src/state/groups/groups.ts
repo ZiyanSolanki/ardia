@@ -6,7 +6,7 @@ import { closingGroup, nestedSnapshot, rebuildNested, restoreSnapshots } from ".
 import { groupLabel, movingGroup, withGroup, withRowsGrouped } from "../pins/tabGrouping";
 import { withSplitRows } from "../splits/splits";
 import { removeTabs, withNewTab } from "../tabs/tabs";
-import type { BrowserWindow, ClosedGroup, ClosedGroupInfo, GroupColor, Tab, TabGroup } from "../browser/types";
+import type { BrowserWindow, ClosedGroup, ClosedGroupInfo, FolderLook, GroupColor, Tab, TabGroup } from "../browser/types";
 import { depthsIn, descendantIds, innermostGroupOf, nestGroups, reparent } from "./groupNesting";
 import { withShownTab, withoutShownTabs } from "./shownTabs";
 import { pinnedGroupMembers } from "../browser/structure";
@@ -34,6 +34,7 @@ export type GroupsSlice = {
   deleteGroup(groupId: string, options?: CloseOptions): void;
   closedGroups: ClosedGroup[];
   deletedGroups: ClosedGroup[];
+  folderLooks: Record<string, FolderLook>;
   groupTabs(ids: string[], options?: GroupTabsOptions): string;
   groupOnto(ids: string[], targetId: string): string;
   moveGroup(groupId: string, placement: GroupPlacement): void;
@@ -160,6 +161,7 @@ export const createGroupsSlice: StateCreator<BrowserState, [], [], GroupsSlice> 
   groups: {},
   closedGroups: [],
   deletedGroups: [],
+  folderLooks: {},
 
   createGroup(tabIds, options = {}) {
     const [next, id] = withGroup(get(), tabIds, { name: options.name, parentId: null });
@@ -354,8 +356,10 @@ export const createGroupsSlice: StateCreator<BrowserState, [], [], GroupsSlice> 
     const g = s.groups[groupId];
     if (!g) return;
     const profileId = bookmarkProfileId(s, s.windows[g.windowId]);
+    const looks: Record<string, FolderLook> = {};
     const file = (group: TabGroup, parentId?: string) => {
       const folder = get().addBookmarkFolder({ profileId, title: groupLabel(s, group), ...(parentId ? { parentId } : {}) });
+      if (group.icon || group.color) looks[folder] = { icon: group.icon, color: group.color };
       const children = Object.values(s.groups).filter((c) => c.parentId === group.id);
       const filed = new Set<string>();
       for (const id of group.tabIds) {
@@ -371,6 +375,7 @@ export const createGroupsSlice: StateCreator<BrowserState, [], [], GroupsSlice> 
       }
     };
     file(g);
-    set(closingGroup(get(), groupId, false, options?.userClose));
+    const closed = closingGroup(get(), groupId, false, options?.userClose);
+    set(Object.keys(looks).length ? { ...closed, folderLooks: { ...closed.folderLooks, ...looks } } : closed);
   },
 });

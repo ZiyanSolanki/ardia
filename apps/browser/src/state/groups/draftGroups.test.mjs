@@ -70,6 +70,20 @@ test("Add to Sidebar as Group: a pinned group with nested groups, unloaded pinne
   assert.deepEqual(addFolderToSidebar(f, w), [], "the same folder again adds nothing");
 });
 
+test("a group moved to the Bookmarks Bar comes back with its own icons and colors, nested groups too", () => {
+  const { w, bar } = start();
+  const [g] = addFolderToSidebar(folderTree(bar, "Work"), w);
+  const sub = Object.values(S().groups).find((x) => x.parentId === g).id;
+  S().updateGroup(g, { icon: "star.fill", color: "blue" });
+  S().updateGroup(sub, { icon: "book" });
+  S().moveGroupToBookmarksBar(g);
+  const filed = S().bookmarks.nodes[bar].children.at(-1);
+  const [back] = addFolderToSidebar(filed, w);
+  const backSub = Object.values(S().groups).find((x) => x.parentId === back);
+  assert.deepEqual([S().groups[back].icon, S().groups[back].color], ["star.fill", "blue"]);
+  assert.deepEqual([backSub.icon, backSub.color], ["book", null]);
+});
+
 test("Restore Arc Folders as Groups unwraps the holder into top-level pinned groups and deletes it", () => {
   const { w, bar } = start();
   const holder = S().addBookmarkFolder({ profileId: P, title: "Home (Arc)", parentId: bar });

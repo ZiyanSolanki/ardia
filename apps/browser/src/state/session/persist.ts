@@ -81,6 +81,7 @@ const SESSION_FIELDS = {
   syncMark: field(["syncMark"], (s) => s.syncMark),
   closedGroups: field(["closedGroups"], (s) => s.closedGroups.filter((c) => c.tabs.every(publicTab))),
   deletedGroups: field(["deletedGroups"], (s) => s.deletedGroups.filter((c) => c.tabs.every(publicTab))),
+  folderLooks: field(["folderLooks"], (s) => s.folderLooks),
   cleanedTabs: field(["cleanedTabs"], (s) => s.cleanedTabs.filter((c) => publicTab(c.tab))),
 };
 
