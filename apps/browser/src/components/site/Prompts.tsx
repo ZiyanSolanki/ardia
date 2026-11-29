@@ -1,5 +1,5 @@
 import { setSiteSetting } from "../../state/site/siteSettings";
-import { answerAutofillPrompt, answerExternalApp, answerPasswordPrompt } from "../../state/site/prompts";
+import { answerAutofillPrompt, answerExternalApp, answerPasswordPrompt, cancelExternalApp } from "../../state/site/prompts";
 import { acceptVerificationCode, declineVerificationCode, verificationCodeCopy } from "../../state/site/verificationCodes";
 import {
   type AutofillPromptAnswer,
@@ -281,8 +281,9 @@ export function ExternalAppPrompt({ tabId, left, top }: { tabId: string; left: n
   const guard = usePromptInputGuard(request?.id);
   if (!request) return null;
   const answer = guard((open: boolean) => {
-    answerExternalApp(tabId, open, open && always);
     setAlways(false);
+    if (open) answerExternalApp(tabId, true, always);
+    else cancelExternalApp(tabId);
   });
   return (
     <Popover key={request.id} width={EXTERNAL_APP_WIDTH} top={top} left={left} modal={false}>

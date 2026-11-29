@@ -1717,6 +1717,15 @@
         return false;
       }
     };
+    const appLink = (url) => !!url && apply(test, /^[a-z][a-z0-9+.-]*:/i, [url]) && !apply(test, /^(https?|javascript|about|data|blob|file|filesystem):/i, [url]);
+    const relOf = (link) => apply(getAttribute, link, ["rel"]) || "";
+    const opensWithoutOpener = (link) =>
+      apply(test, /(^|\s)(noopener|noreferrer)(\s|$)/i, [relOf(link)]) || (apply(test, /^_blank$/i, [targetOf(link)]) && !apply(test, /(^|\s)opener(\s|$)/i, [relOf(link)]));
+    const noteAppLinkTab = (e, hit) => {
+      if (!hit || !appLink(hit.url) || apply(hasAttribute, hit.link, ["download"]) || replacesPage(hit.link) || !opensWithoutOpener(hit.link)) return;
+      const url = hit.url;
+      apply(scheduleTimeout, window, [guard(() => defaultPrevented(e) || send("appLinkTab", { url })), 0]);
+    };
     const noteNewTabLink = (e, link, click) => {
       if (replacesPage(link)) return;
       const cancelled = defaultPrevented(e);
@@ -1731,7 +1740,7 @@
         siteClick = null;
         if (!e.isTrusted || button(e) !== 0 || altKey(e) || shiftKey(e) || metaKey(e) || ctrlKey(e)) return;
         const hit = linkAt(e);
-        if (!peekable(hit)) return;
+        if (!peekable(hit)) return noteAppLinkTab(e, hit);
         const path = apply(composedPath, e, []);
         const forSite = !!site && timeStamp(e) === site.stamp && apply(includes, path, [site.link]);
         const link = forSite ? site.link : hit.link;

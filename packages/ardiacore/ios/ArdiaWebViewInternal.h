@@ -186,6 +186,7 @@ struct ArdiaPageFocusState {
   NSMutableDictionary<NSString *, NSNumber *> *_trustedInputAt;
   ArdiaElementPick _elementPick;
   NSMutableArray<NSDictionary<NSString *, id> *> *_newTabLinks;
+  NSMutableArray<NSDictionary<NSString *, id> *> *_appLinkTabs;
   ardia_blank_window_notes::Pairing _blankWindowNotes;
   id _sightObserver;
   id _interfaceScaleObserver;
@@ -237,6 +238,7 @@ typedef NS_ENUM(NSInteger, ArdiaTransfer) {
                      link:(BOOL)link
                     tries:(int)tries;
 - (void)noteNewTabLink:(nullable NSString *)url blankWindow:(BOOL)blankWindow;
+- (void)noteAppLinkTab:(nullable NSString *)url;
 - (void)tabRemovedFromWindow:(ArdiaCoreWindow *)window;
 - (void)tabActivatedByChrome:(BOOL)chromes;
 - (void)devToolsChanged:(NSView *)devToolsView;

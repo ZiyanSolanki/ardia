@@ -18,12 +18,23 @@ const NSUInteger kNewTabLinksKept = 4;
 const int kNewTabLinkTries = 8;
 const CFTimeInterval kHiddenNewTabLinkSeconds = 1;
 
-BOOL IsWebAddress(NSString *url) {
+BOOL IsCleanAddress(NSString *url) {
   if (![url isKindOfClass:NSString.class] || !url.length || url.length > 8192) return NO;
   NSMutableCharacterSet *refused = [NSMutableCharacterSet whitespaceAndNewlineCharacterSet];
   [refused formUnionWithCharacterSet:NSCharacterSet.controlCharacterSet];
   [refused formUnionWithCharacterSet:NSCharacterSet.illegalCharacterSet];
-  if ([url rangeOfCharacterFromSet:refused].location != NSNotFound) return NO;
+  return [url rangeOfCharacterFromSet:refused].location == NSNotFound;
+}
+
+BOOL IsAppAddress(NSString *url) {
+  if (!IsCleanAddress(url)) return NO;
+  NSString *scheme = [NSURL URLWithString:url].scheme.lowercaseString;
+  NSSet<NSString *> *pageSchemes = [NSSet setWithArray:@[ @"http", @"https", @"javascript", @"about", @"data", @"blob", @"file", @"filesystem" ]];
+  return scheme.length > 0 && ![pageSchemes containsObject:scheme];
+}
+
+BOOL IsWebAddress(NSString *url) {
+  if (!IsCleanAddress(url)) return NO;
   NSString *lower = url.lowercaseString;
   if (![lower hasPrefix:@"http://"] && ![lower hasPrefix:@"https://"]) return NO;
   NSURL *parsed = [NSURL URLWithString:url];
@@ -277,6 +288,8 @@ BOOL IsBlankAddress(NSString *url) {
                tries:(int)tries {
   if (tab.closed) return;
   NSString *clicked = _tab ? [self takeNewTabLinkFor:@[ firstURL, tab.url ?: @"" ]] : nil;
+  const BOOL appLink = !clicked && _tab && [self takeAppLinkTabFor:@[ firstURL, tab.url ?: @"" ]];
+  if (appLink) [ArdiaTabRegistry noteAppLinkTab:tab];
   if (!clicked && hidden && _tab) clicked = [self takeBlankWindowNoteFor:tab] ?: [self takeNewTabLinkNoted:kHiddenNewTabLinkSeconds];
   if (clicked && self.opensNewTabLinksInPlace && ([clicked isEqualToString:tab.url ?: @""] || IsBlankAddress(tab.url))) {
     if ([ArdiaTabRegistry takeOffered:adoptId] == tab) {
@@ -287,7 +300,7 @@ BOOL IsBlankAddress(NSString *url) {
     return;
   }
   const BOOL activated = tries > 0 || MayHoldUserActivation(self.window);
-  const BOOL retry = !clicked && _tab && activated && tries < kNewTabLinkTries;
+  const BOOL retry = !clicked && !appLink && _tab && activated && tries < kNewTabLinkTries;
   if (!retry)
     PeekTrace(@{
       @"event" : @"linkTab",
@@ -324,6 +337,27 @@ BOOL IsBlankAddress(NSString *url) {
   if (!_newTabLinks) _newTabLinks = [NSMutableArray array];
   [_newTabLinks addObject:@{@"url" : url, @"at" : @(CACurrentMediaTime())}];
   if (_newTabLinks.count > kNewTabLinksKept) [_newTabLinks removeObjectsInRange:NSMakeRange(0, _newTabLinks.count - kNewTabLinksKept)];
+}
+
+- (void)noteAppLinkTab:(NSString *)url {
+  if (!IsAppAddress(url)) return;
+  const CFTimeInterval now = CACurrentMediaTime();
+  [_appLinkTabs filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *link, NSDictionary *bindings) {
+                  return now - [link[@"at"] doubleValue] < kNewTabLinkSeconds;
+                }]];
+  if (!_appLinkTabs) _appLinkTabs = [NSMutableArray array];
+  [_appLinkTabs addObject:@{@"url" : url, @"at" : @(now)}];
+  if (_appLinkTabs.count > kNewTabLinksKept) [_appLinkTabs removeObjectsInRange:NSMakeRange(0, _appLinkTabs.count - kNewTabLinksKept)];
+}
+
+- (BOOL)takeAppLinkTabFor:(NSArray<NSString *> *)urls {
+  const CFTimeInterval now = CACurrentMediaTime();
+  for (NSUInteger i = 0; i < _appLinkTabs.count; i++) {
+    if (now - [_appLinkTabs[i][@"at"] doubleValue] >= kNewTabLinkSeconds || ![urls containsObject:_appLinkTabs[i][@"url"]]) continue;
+    [_appLinkTabs removeObjectAtIndex:i];
+    return YES;
+  }
+  return NO;
 }
 
 - (nullable NSString *)takeNewTabLinkFor:(NSArray<NSString *> *)urls {

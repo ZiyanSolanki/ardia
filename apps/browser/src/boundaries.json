@@ -156,6 +156,14 @@
    ]
   },
   {
+   "id": "chromium-page-message:appLinkTab",
+   "source": "frame",
+   "guard": "Page script sends it only after a trusted plain left click the page didn't cancel, on a link to another app's scheme (not http, https, javascript, about, data, blob, file or filesystem) that opens a new tab without an opener (target=_blank without rel=opener, or rel=noopener/noreferrer); native keeps a note only when IsAppAddress takes it (no whitespace or control characters, at most 8192 characters, a scheme that isn't a page's), for 2 s, and marks a tab only when the note is exactly that tab's address. A marked tab closes on Cancel only while it is still on Chrome's initial entry with no history. Open: notes from any frame",
+   "checks": [
+    "packages/ardiacore/ios/ArdiaWebView+PageMessages.mm"
+   ]
+  },
+  {
    "id": "chromium-page-message:notification",
    "source": "frame",
    "guard": "Browser-verified origin; shown only when that origin's permission is allow",

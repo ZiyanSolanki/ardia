@@ -6,6 +6,7 @@ import type { ExternalAppRequest } from "../../platform/siteSettings";
 import { currentEngineProfile, currentTab } from "../browser/current";
 import { noteExternalApp } from "../telemetry/externalAppCounts";
 import { noteExternalAppRequest } from "../telemetry/track";
+import { closeTabNow } from "../tabs/actions";
 
 async function shouldPromptForPopups(profile: string, origin: string): Promise<boolean> {
   try {
@@ -50,6 +51,14 @@ export function answerExternalApp(tabId: string, open: boolean, remember = false
   patchPage(tabId, { externalApp: null });
   if (request.app) noteExternalApp(!open ? "declined" : remember ? "allowedAlways" : "allowed");
   void resolveExternalApp(request.id, open, remember);
+}
+
+export function cancelExternalApp(tabId: string) {
+  const closesTab = !!pageOf(tabId).externalApp?.closesTabOnCancel;
+  answerExternalApp(tabId, false);
+  if (!closesTab) return;
+  noteExternalApp("declinedClosingTab");
+  closeTabNow(tabId);
 }
 
 export function answerPasswordPrompt(tabId: string, action: PasswordPromptAnswer, username?: string, shown?: PasswordPrompt) {

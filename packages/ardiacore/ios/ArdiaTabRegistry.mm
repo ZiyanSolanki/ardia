@@ -23,6 +23,7 @@ NSHashTable<ArdiaCoreTab *> *AwaitingFirstShowFocus() {
 constexpr int64_t kOfferSeconds = 30;
 constexpr NSUInteger kHeldExternalAppRequests = 8;
 const char kOfferedHolderKey = 0;
+const char kAppLinkTabKey = 0;
 
 void DeclineExternalApp(NSDictionary<NSString *, id> *request) {
   NSString *requestId = [request[@"id"] isKindOfClass:NSString.class] ? request[@"id"] : nil;
@@ -105,6 +106,14 @@ void DeclineExternalApp(NSDictionary<NSString *, id> *request) {
 
 + (void)declineHeldExternalAppRequests:(ArdiaCoreTab *)tab {
   for (NSDictionary<NSString *, id> *request in [self takeHeldExternalAppRequests:tab]) DeclineExternalApp(request);
+}
+
++ (void)noteAppLinkTab:(ArdiaCoreTab *)tab {
+  objc_setAssociatedObject(tab, &kAppLinkTabKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
++ (BOOL)isAppLinkTab:(ArdiaCoreTab *)tab {
+  return [objc_getAssociatedObject(tab, &kAppLinkTabKey) boolValue];
 }
 
 + (void)expectFirstShowFocus:(BOOL)expects forTab:(ArdiaCoreTab *)tab {
