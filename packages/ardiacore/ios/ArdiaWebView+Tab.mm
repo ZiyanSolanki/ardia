@@ -279,7 +279,10 @@ BOOL IsBlankAddress(NSString *url) {
   NSString *clicked = _tab ? [self takeNewTabLinkFor:@[ firstURL, tab.url ?: @"" ]] : nil;
   if (!clicked && hidden && _tab) clicked = [self takeBlankWindowNoteFor:tab] ?: [self takeNewTabLinkNoted:kHiddenNewTabLinkSeconds];
   if (clicked && self.opensNewTabLinksInPlace && ([clicked isEqualToString:tab.url ?: @""] || IsBlankAddress(tab.url))) {
-    if ([ArdiaTabRegistry takeOffered:adoptId] == tab) [tab close];
+    if ([ArdiaTabRegistry takeOffered:adoptId] == tab) {
+      [ArdiaTabRegistry declineHeldExternalAppRequests:tab];
+      [tab close];
+    }
     [self emit:@"openWindow" payload:@{@"url" : clicked, @"disposition" : @"current", @"userGesture" : @YES, @"linkWait" : @"matched"}];
     return;
   }

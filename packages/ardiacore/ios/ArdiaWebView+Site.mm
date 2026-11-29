@@ -87,9 +87,9 @@ constexpr NSSize kExtensionPopupMaximum = {800, 600};
 
 - (void)tab:(ArdiaCoreTab *)tab externalAppRequest:(NSDictionary<NSString *, id> *)request {
   if (!request) return [self emit:@"externalApp" payload:@{}];
-  const BOOL askedByPage = [request[@"origin"] isKindOfClass:NSString.class] && [request[@"app"] isKindOfClass:NSString.class];
+  const BOOL hasApp = [request[@"app"] isKindOfClass:NSString.class];
   NSMutableDictionary<NSString *, id> *payload = [request mutableCopy];
-  payload[@"linkTab"] = @(askedByPage && tab.committedInitial && !tab.canGoBack);
+  payload[@"linkTab"] = @(hasApp && tab.committedInitial && !tab.canGoBack);
   [self emit:@"externalApp" payload:payload];
 }
 

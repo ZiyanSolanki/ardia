@@ -73,7 +73,7 @@ void DeclineExternalApp(NSDictionary<NSString *, id> *request) {
     if (Offered()[adoptId] != tab) return;
     [Offered() removeObjectForKey:adoptId];
     if ([ArdiaTabRegistry viewForTab:tab]) return;
-    for (NSDictionary<NSString *, id> *request in [ArdiaTabRegistry takeHeldExternalAppRequests:tab]) DeclineExternalApp(request);
+    [ArdiaTabRegistry declineHeldExternalAppRequests:tab];
     [tab close];
   });
   return adoptId;
@@ -95,6 +95,10 @@ void DeclineExternalApp(NSDictionary<NSString *, id> *request) {
   objc_setAssociatedObject(tab, &kOfferedHolderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   if (tab.delegate == holder) tab.delegate = nil;
   return [holder.externalAppRequests copy] ?: @[];
+}
+
++ (void)declineHeldExternalAppRequests:(ArdiaCoreTab *)tab {
+  for (NSDictionary<NSString *, id> *request in [self takeHeldExternalAppRequests:tab]) DeclineExternalApp(request);
 }
 
 + (void)expectFirstShowFocus:(BOOL)expects forTab:(ArdiaCoreTab *)tab {

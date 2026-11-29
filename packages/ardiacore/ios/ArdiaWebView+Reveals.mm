@@ -319,6 +319,7 @@ static ArdiaWebView *ViewForKey(NSString *key) {
     for (ArdiaWebView *view in LiveViews().allObjects)
       if (view->_reveal.frontedPage == page) [view dropFront];
   if ([ArdiaTabRegistry takeOffered:adoptId] != tab) return NO;
+  [ArdiaTabRegistry declineHeldExternalAppRequests:tab];
   [tab close];
   return YES;
 }
