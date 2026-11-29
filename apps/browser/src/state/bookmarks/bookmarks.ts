@@ -2,8 +2,8 @@ import type { StateCreator } from "zustand";
 import { LEGACY_BOOKMARK_SEED } from "../../lib/legacy";
 import type { BrowserState } from "../browser/store";
 import { engineProfile, without } from "../browser/model";
-import type { BookmarkFolder, BookmarkNode, Bookmarks } from "../browser/types";
-import { noteBookmarksMoved } from "../telemetry/bookmarkMoves";
+import type { BookmarkFolder, BookmarkNode, Bookmarks, FolderLook } from "../browser/types";
+import { noteBookmarksMoved, noteFolderLooksPruned } from "../telemetry/bookmarkMoves";
 
 export type BookmarksSlice = {
   bookmarks: Bookmarks;
@@ -23,7 +23,7 @@ export type BookmarksSlice = {
 
 export type BookmarkDraft = { title: string; url?: string; addedAt?: number; children?: BookmarkDraft[] };
 
-export type RemovedBookmarks = { nodes: BookmarkNode[]; places: { id: string; parentId: string; index: number }[] };
+export type RemovedBookmarks = { nodes: BookmarkNode[]; places: { id: string; parentId: string; index: number }[]; looks: Record<string, FolderLook> };
 
 const EMPTY_BOOKMARKS: Bookmarks = { nodes: {} };
 
@@ -117,6 +117,19 @@ function subtree(b: Bookmarks, ids: string[]): string[] {
   };
   ids.forEach(walk);
   return out;
+}
+
+function pickFolderLooks(looks: Record<string, FolderLook>, ids: Iterable<string>): Record<string, FolderLook> {
+  const picked: Record<string, FolderLook> = {};
+  for (const id of ids) if (Object.hasOwn(looks, id)) picked[id] = looks[id]!;
+  return picked;
+}
+
+export function prunedFolderLooks(looks: Record<string, FolderLook>, ids: Iterable<string>): { folderLooks: Record<string, FolderLook> } | null {
+  const gone = Object.keys(pickFolderLooks(looks, ids));
+  if (!gone.length) return null;
+  noteFolderLooksPruned(gone.length);
+  return { folderLooks: without(looks, gone) };
 }
 
 export function removeBookmarkTree(b: Bookmarks, ids: string[]): Bookmarks {
@@ -247,7 +260,7 @@ export const createBookmarksSlice: StateCreator<BrowserState, [], [], BookmarksS
     set((s) => {
       const node = s.bookmarks.nodes[id];
       if (!node || node.parentId === null) return {};
-      return { bookmarks: removeBookmarkTree(s.bookmarks, [id]) };
+      return { bookmarks: removeBookmarkTree(s.bookmarks, [id]), ...prunedFolderLooks(s.folderLooks, subtree(s.bookmarks, [id])) };
     });
   },
 
@@ -284,12 +297,14 @@ export const createBookmarksSlice: StateCreator<BrowserState, [], [], BookmarksS
       const parent = b.nodes[parentId];
       return { id, parentId, index: parent?.kind === "folder" ? parent.children.indexOf(id) : 0 };
     });
-    const nodes = subtree(b, tops).map((id) => b.nodes[id]!);
-    if (tops.length) set({ bookmarks: removeBookmarkTree(b, tops) });
-    return { nodes, places };
+    const gone = subtree(b, tops);
+    const nodes = gone.map((id) => b.nodes[id]!);
+    const looks = pickFolderLooks(get().folderLooks, gone);
+    if (tops.length) set({ bookmarks: removeBookmarkTree(b, tops), ...prunedFolderLooks(get().folderLooks, gone) });
+    return { nodes, places, looks };
   },
 
-  restoreBookmarks({ nodes, places }) {
+  restoreBookmarks({ nodes, places, looks }) {
     set((s) => {
       const next = { ...s.bookmarks.nodes };
       for (const n of nodes) next[n.id] = n;
@@ -316,7 +331,8 @@ export const createBookmarksSlice: StateCreator<BrowserState, [], [], BookmarksS
         while (kept < staying.length) children.push(staying[kept++]!);
         next[parentId] = { ...parent, children };
       }
-      return { bookmarks: { ...s.bookmarks, nodes: next } };
+      const back = Object.keys(looks).filter((id) => next[id]?.kind === "folder");
+      return { bookmarks: { ...s.bookmarks, nodes: next }, ...(back.length ? { folderLooks: { ...s.folderLooks, ...pickFolderLooks(looks, back) } } : {}) };
     });
   },
 

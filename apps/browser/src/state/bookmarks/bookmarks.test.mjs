@@ -322,6 +322,30 @@ test("ops Chrome can't apply (an extension moved things meanwhile) stop there: n
   stop();
 });
 
+test("a deleted folder's saved icon and color go with it and come back on Undo, and a delete in Chrome drops them once its tree has loaded", async () => {
+  useBrowser.setState({ bookmarks: { nodes: {} } });
+  S().hydrate({});
+  stub.docs.clear();
+  stub.bookmarkDbs.clear();
+  const stop = startBookmarks();
+  await reloadBookmarks();
+  const f = S().addBookmarkFolder({ profileId: "default", title: "F" });
+  const g = S().addBookmarkFolder({ profileId: "default", title: "G" });
+  const look = { icon: null, color: "blue" };
+  useBrowser.setState({ folderLooks: { [f]: look, [g]: look } });
+  await reloadBookmarks();
+  const removed = S().removeBookmarks([f]);
+  assert.deepEqual(Object.keys(S().folderLooks), [g]);
+  S().restoreBookmarks(removed);
+  await reloadBookmarks();
+  assert.deepEqual(S().folderLooks, { [f]: look, [g]: look }, "Undo brings the look back");
+  stub.chromeBookmarkEdit("", [{ op: "remove", id: g }]);
+  await settle();
+  await reloadBookmarks();
+  assert.deepEqual(S().folderLooks, { [f]: look }, "gone from Chrome, gone here");
+  stop();
+});
+
 test("at launch the bar shows the last tree read from Chrome until Chrome's loads, and nothing of it is written back", async () => {
   useBrowser.setState({ bookmarks: { nodes: {} } });
   S().hydrate({});
