@@ -106,6 +106,7 @@ BOOL IsBlankAddress(NSString *url) {
   InstallControlPressMonitor();
   _tab = tab;
   _life.attached();
+  NSArray<NSDictionary<NSString *, id> *> *heldExternalApps = [ArdiaTabRegistry takeHeldExternalAppRequests:tab];
   tab.delegate = self;
   [ArdiaTabRegistry setView:self forTab:tab];
   [self markTemporary];
@@ -115,6 +116,7 @@ BOOL IsBlankAddress(NSString *url) {
   [self bindRestoreKey];
   [self takePageReports];
   [tab deliverHeldPageMessages];
+  for (NSDictionary<NSString *, id> *request in heldExternalApps) [self tab:tab externalAppRequest:request];
   [self userSightChanged];
   [self adoptIntoWindow];
   NSView *page = tab.view;

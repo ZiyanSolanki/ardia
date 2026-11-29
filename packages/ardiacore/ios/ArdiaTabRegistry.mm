@@ -21,8 +21,24 @@ NSHashTable<ArdiaCoreTab *> *AwaitingFirstShowFocus() {
 }
 
 constexpr int64_t kOfferSeconds = 30;
+constexpr NSUInteger kHeldExternalAppRequests = 8;
+const char kOfferedHolderKey = 0;
 
 }
+
+@interface ArdiaOfferedTabHolder : NSObject <ArdiaCoreTabDelegate>
+@property(nonatomic, readonly) NSMutableArray<NSDictionary<NSString *, id> *> *externalAppRequests;
+@end
+
+@implementation ArdiaOfferedTabHolder
+
+- (void)tab:(ArdiaCoreTab *)tab externalAppRequest:(NSDictionary<NSString *, id> *)request {
+  if (!request || _externalAppRequests.count >= kHeldExternalAppRequests) return;
+  if (!_externalAppRequests) _externalAppRequests = [NSMutableArray array];
+  [_externalAppRequests addObject:request];
+}
+
+@end
 
 @implementation ArdiaTabRegistry
 
@@ -42,6 +58,11 @@ constexpr int64_t kOfferSeconds = 30;
 + (NSString *)offerTab:(ArdiaCoreTab *)tab prefix:(NSString *)prefix {
   NSString *adoptId = [NSString stringWithFormat:@"%@:%d", prefix, ardia_host::BrowserId(tab)];
   Offered()[adoptId] = tab;
+  if (!tab.delegate) {
+    ArdiaOfferedTabHolder *holder = [ArdiaOfferedTabHolder new];
+    objc_setAssociatedObject(tab, &kOfferedHolderKey, holder, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    tab.delegate = holder;
+  }
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kOfferSeconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
     if (Offered()[adoptId] != tab) return;
     [Offered() removeObjectForKey:adoptId];
@@ -58,6 +79,14 @@ constexpr int64_t kOfferSeconds = 30;
   ArdiaCoreTab *tab = Offered()[adoptId];
   if (tab) [Offered() removeObjectForKey:adoptId];
   return tab;
+}
+
++ (NSArray<NSDictionary<NSString *, id> *> *)takeHeldExternalAppRequests:(ArdiaCoreTab *)tab {
+  ArdiaOfferedTabHolder *holder = objc_getAssociatedObject(tab, &kOfferedHolderKey);
+  if (!holder) return @[];
+  objc_setAssociatedObject(tab, &kOfferedHolderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (tab.delegate == holder) tab.delegate = nil;
+  return [holder.externalAppRequests copy] ?: @[];
 }
 
 + (void)expectFirstShowFocus:(BOOL)expects forTab:(ArdiaCoreTab *)tab {
