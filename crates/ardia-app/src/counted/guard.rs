@@ -306,6 +306,7 @@ const REVIEWED_SAMPLES: &[(&str, &str)] = &[
         "current-period",
     ),
     ("scripting/mac.rs install after-hop", "per-event"),
+    ("little_handoff.rs watch_app_links after-hop", "per-event"),
     ("auto_clean_up.rs sweep current", "current-period"),
     (
         "telemetry.rs share_native_consent current",
