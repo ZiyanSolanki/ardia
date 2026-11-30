@@ -58,7 +58,7 @@ struct Safety {
 }
 
 type ExternalGrant = (String, String, String);
-type PendingExternal = (String, Option<ExternalGrant>);
+type PendingExternal = (String, Option<ExternalGrant>, Option<TabId>);
 
 thread_local! {
     static SAFETY: RefCell<HashMap<usize, Safety>> = RefCell::new(HashMap::new());
@@ -528,11 +528,11 @@ fn icon_data_url(app_path: &str) -> Option<String> {
     }
 }
 
-fn open_external(url: &str) {
+fn open_external(url: &str, from: Option<TabId>) {
     if background() {
         log::info!("[webkit] external URL (background mode, not opened)");
         if crate::little_handoff::is_app_link(url) {
-            crate::little_handoff::app_link_opened();
+            crate::little_handoff::app_link_opened_from(from);
         }
         return;
     }
@@ -544,7 +544,7 @@ fn open_external(url: &str) {
         msg_send![&*workspace, openURL: &*target]
     };
     if opened && crate::little_handoff::is_app_link(url) {
-        crate::little_handoff::app_link_opened();
+        crate::little_handoff::app_link_opened_from(from);
     }
 }
 
@@ -558,6 +558,7 @@ fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin
         return;
     }
     let app = app_for(url);
+    let from = delegate.ivars().tab.borrow().clone();
     let (store, private) = store_key(delegate);
     let trusted = origin.as_deref().is_some_and(text::is_trustworthy);
     let rememberable = match (&app, &origin) {
@@ -572,7 +573,7 @@ fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin
                 .contains(&(store.clone(), origin.clone(), scheme.clone()))
         })
     {
-        open_external(text_url);
+        open_external(text_url, from);
         return;
     }
     let id = NEXT_EXTERNAL.with(|n| {
@@ -591,6 +592,7 @@ fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin
                 (
                     text_url.to_owned(),
                     rememberable.clone().map(|(s, o, k, _)| (s, o, k)),
+                    from,
                 ),
             );
         });
@@ -610,7 +612,8 @@ fn external_request(delegate: &PageDelegate, url: &NSURL, text_url: &str, origin
 }
 
 pub fn resolve_external(id: &str, open: bool, remember: bool) {
-    let Some((url, rememberable)) = PENDING_EXTERNAL.with(|p| p.borrow_mut().remove(id)) else {
+    let Some((url, rememberable, from)) = PENDING_EXTERNAL.with(|p| p.borrow_mut().remove(id))
+    else {
         return;
     };
     if !open {
@@ -619,7 +622,7 @@ pub fn resolve_external(id: &str, open: bool, remember: bool) {
     if remember && let Some(grant) = rememberable {
         EXTERNAL_GRANTS.with(|g| g.borrow_mut().insert(grant));
     }
-    open_external(&url);
+    open_external(&url, from);
 }
 
 fn current_item(web: &WKWebView) -> usize {

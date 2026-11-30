@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::Instant;
 
 use ardia_state::WindowId;
@@ -24,6 +25,31 @@ pub fn is_app_link(url: &str) -> bool {
         && !IGNORED_SCHEMES
             .iter()
             .any(|ignored| scheme.eq_ignore_ascii_case(ignored))
+}
+
+static DEPARTURES: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkReturn {
+    pub bundle: String,
+    departures: u64,
+}
+
+impl LinkReturn {
+    pub fn new(bundle: String) -> Self {
+        Self {
+            bundle,
+            departures: DEPARTURES.load(AtomicOrdering::Acquire),
+        }
+    }
+
+    pub fn still_armed(&self) -> bool {
+        self.departures == DEPARTURES.load(AtomicOrdering::Acquire)
+    }
+}
+
+pub fn note_departure() {
+    DEPARTURES.fetch_add(1, AtomicOrdering::AcqRel);
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -102,7 +128,7 @@ impl<A> Returns<A> {
 
 #[derive(Default)]
 struct Pending {
-    link_opens: HashMap<WindowId, Option<String>>,
+    link_opens: HashMap<WindowId, Option<LinkReturn>>,
     summoned_at: Option<Instant>,
 }
 
@@ -114,10 +140,10 @@ thread_local! {
 pub struct Opening {
     pub from_link: bool,
     pub summoned: bool,
-    pub return_to: Option<String>,
+    pub return_to: Option<LinkReturn>,
 }
 
-pub fn link_opened(window: &WindowId, return_to: Option<String>) {
+pub fn link_opened(window: &WindowId, return_to: Option<LinkReturn>) {
     PENDING.with(|p| p.borrow_mut().link_opens.insert(window.clone(), return_to));
 }
 
@@ -153,9 +179,9 @@ pub fn install(coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>)
     let _ = coordinator;
 }
 
-pub fn app_for_link(sent_by: Option<&str>) -> Option<String> {
+pub fn app_for_link(sent_by: Option<&str>) -> Option<LinkReturn> {
     #[cfg(target_os = "macos")]
-    return mac::app_for_link(sent_by);
+    return mac::app_for_link(sent_by).map(LinkReturn::new);
     #[cfg(not(target_os = "macos"))]
     {
         let _ = sent_by;
@@ -163,7 +189,7 @@ pub fn app_for_link(sent_by: Option<&str>) -> Option<String> {
     }
 }
 
-pub fn opened(window: &WindowId, link_from: Option<&str>) {
+pub fn opened(window: &WindowId, link_from: Option<&LinkReturn>) {
     #[cfg(target_os = "macos")]
     mac::opened(window, link_from);
     #[cfg(not(target_os = "macos"))]
@@ -204,9 +230,11 @@ pub fn engine_close_asked(
     close_asked(coordinator, &window);
 }
 
-pub fn app_link_opened() {
+pub fn app_link_opened_from(tab: Option<ardia_state::TabId>) {
     #[cfg(target_os = "macos")]
-    mac::app_link_opened_here();
+    mac::app_link_opened_from(tab);
+    #[cfg(not(target_os = "macos"))]
+    let _ = tab;
 }
 
 impl crate::coordinator::AppCoordinator {
@@ -267,6 +295,7 @@ mod mac {
     struct Handoff {
         coordinator: Option<ArcWeak<AppCoordinator>>,
         returns: Returns<Retained<AnyObject>>,
+        close_consent: HashMap<WindowId, crate::counted::Token>,
         last_other_app: Option<Retained<AnyObject>>,
         activated_at: Option<Instant>,
     }
@@ -416,6 +445,7 @@ mod mac {
     }
 
     fn user_left_ardia() {
+        note_departure();
         let dropped = with(|h| h.returns.left_ardia()).unwrap_or(0);
         if dropped > 0 {
             log::info!("leaving Ardia dropped {dropped} Little Ardia way(s) back");
@@ -449,11 +479,15 @@ mod mac {
             .flatten()
     }
 
-    pub fn opened(window: &WindowId, link_from: Option<&str>) {
+    pub fn opened(window: &WindowId, link_from: Option<&LinkReturn>) {
         if !on_main_thread() {
             return;
         }
-        let came_from = link_from.and_then(running).or_else(frontmost_app);
+        let came_from = match link_from {
+            Some(link) if !link.still_armed() => None,
+            Some(link) => running(&link.bundle).or_else(frontmost_app),
+            None => frontmost_app(),
+        };
         let came_from = came_from.filter(|app| is_other(app));
         with(|h| h.returns.opened(window, came_from));
     }
@@ -466,12 +500,19 @@ mod mac {
             let window = native as *mut AnyObject;
             unsafe { msg_send![window, isKeyWindow] }
         });
-        with(|h| h.returns.close_asked(window, key, Instant::now()));
+        let consent = crate::counted::token();
+        with(|h| {
+            h.returns.close_asked(window, key, Instant::now());
+            h.close_consent.entry(window.clone()).or_insert(consent);
+        });
     }
 
     pub fn close_cancelled(window: &WindowId) {
         if on_main_thread() {
-            with(|h| h.returns.close_cancelled(window));
+            with(|h| {
+                h.returns.close_cancelled(window);
+                h.close_consent.remove(window);
+            });
         }
     }
 
@@ -479,7 +520,10 @@ mod mac {
         if !on_main_thread() {
             return;
         }
-        let Some(Closed::ReturnTo(app)) = with(|h| h.returns.closed(window, Instant::now())) else {
+        let Some((Closed::ReturnTo(app), consent)) = with(|h| {
+            let consent = h.close_consent.remove(window).flatten();
+            (h.returns.closed(window, Instant::now()), consent)
+        }) else {
             return;
         };
         let background = BACKGROUND.load(Ordering::Acquire);
@@ -495,7 +539,7 @@ mod mac {
             return;
         }
         log::info!("closing Little Ardia went back to the app it came from");
-        ardia_telemetry::counts::count("little_ardia_returns_to_app");
+        ardia_telemetry::counts::add_for(consent.as_ref(), "little_ardia_returns_to_app", 1);
     }
 
     fn activate(app: &AnyObject) -> bool {
@@ -555,10 +599,19 @@ mod mac {
         }
     }
 
-    pub fn app_link_opened_here() {
-        if on_main_thread() {
-            app_link_launched(key_little_ardia());
+    pub fn app_link_opened_from(tab: Option<ardia_state::TabId>) {
+        if !on_main_thread() {
+            return;
         }
+        let coordinator = with(|h| h.coordinator.as_ref().and_then(ArcWeak::upgrade)).flatten();
+        let window = tab.zip(coordinator).and_then(|(tab, coordinator)| {
+            coordinator
+                .store()
+                .snapshot()
+                .tab(tab.as_str())
+                .map(|t| t.window_id.clone())
+        });
+        app_link_launched(window);
     }
 
     fn background() -> bool {
@@ -667,6 +720,18 @@ mod tests {
             static START: Instant = Instant::now();
         }
         START.with(|start| *start)
+    }
+
+    #[test]
+    fn a_way_back_captured_before_the_user_left_ardia_is_dropped() {
+        let captured = LinkReturn::new("com.apple.mail".into());
+        assert!(captured.still_armed());
+        note_departure();
+        assert!(
+            !captured.still_armed(),
+            "the user left while the opening waited"
+        );
+        assert!(LinkReturn::new("com.apple.mail".into()).still_armed());
     }
 
     #[test]
@@ -781,13 +846,14 @@ mod tests {
 
     #[test]
     fn a_link_opening_is_taken_once_and_a_late_summon_does_not_count() {
-        link_opened(&id("w1"), Some("com.apple.mail".into()));
+        let mail = LinkReturn::new("com.apple.mail".into());
+        link_opened(&id("w1"), Some(mail.clone()));
         assert_eq!(
             take_opening(&id("w1")),
             Opening {
                 from_link: true,
                 summoned: false,
-                return_to: Some("com.apple.mail".into())
+                return_to: Some(mail)
             }
         );
         assert!(!take_opening(&id("w1")).from_link);

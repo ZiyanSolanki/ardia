@@ -1452,7 +1452,7 @@ impl AppCoordinator {
         url: String,
         source: ardia_state::air_traffic::LinkSource,
         batch: Batch,
-        return_to: Option<String>,
+        return_to: Option<crate::little_handoff::LinkReturn>,
     ) {
         let state = self.store.snapshot();
         if matches!(
@@ -1488,7 +1488,7 @@ impl AppCoordinator {
         url: String,
         plan: LinkPlan,
         batch: Batch,
-        return_to: Option<String>,
+        return_to: Option<crate::little_handoff::LinkReturn>,
     ) {
         self.settle_link(
             batch,
@@ -1503,7 +1503,7 @@ impl AppCoordinator {
         url: String,
         plan: LinkPlan,
         batch_index: usize,
-        return_to: Option<String>,
+        return_to: Option<crate::little_handoff::LinkReturn>,
     ) {
         let state = self.store.snapshot();
         let plan = crate::links::revalidated(&state, plan);

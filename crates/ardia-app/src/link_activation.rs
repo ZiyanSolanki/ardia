@@ -50,7 +50,8 @@ pub fn opens_in_little_ardia(links_open_in_little_ardia: bool, urls: &[String]) 
     let Some((scheme, _)) = url.split_once(':') else {
         return false;
     };
-    scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && crate::links::admit_incoming_url(url).is_some()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -468,6 +469,13 @@ mod mac {
     fn did_resign_active() {
         raise::allow();
         release(false, true);
+        show_hidden();
+        with(|order| {
+            order.activation += 1;
+            order.activated_at = None;
+            order.opened = None;
+            order.opened_at = None;
+        });
     }
 
     fn activated_without_windows() -> bool {
@@ -1410,6 +1418,10 @@ mod tests {
         assert!(!opens_in_little_ardia(true, &one("mailto:a@b.c")));
         assert!(!opens_in_little_ardia(true, &one("file:///tmp/a.html")));
         assert!(!opens_in_little_ardia(true, &one("ardia")));
+        assert!(
+            !opens_in_little_ardia(true, &one("https:")),
+            "a link Ardia refuses to open doesn't end a hold as a Little Ardia link"
+        );
         assert!(!opens_in_little_ardia(
             true,
             &["https://a.dev".to_owned(), "https://b.dev".to_owned()]

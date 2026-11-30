@@ -355,19 +355,19 @@ impl AppCoordinator {
             "toggleOpenLinksInLittleArdia" => self.toggle_setting("openLinksInLittleArdia"),
             "closeTab" => {
                 let window = need_window()?;
-                if state
-                    .window(window.as_str())
-                    .is_some_and(|w| w.kind == WindowKind::LittleArdia)
-                {
-                    self.request_window_close(window);
-                    return ran;
-                }
                 if untargeted
                     && state
                         .window(window.as_str())
                         .is_some_and(|w| w.chrome.command_bar.open)
                 {
                     self.dismiss_command_bar_to_close(window);
+                    return ran;
+                }
+                if state
+                    .window(window.as_str())
+                    .is_some_and(|w| w.kind == WindowKind::LittleArdia)
+                {
+                    self.request_window_close(window);
                     return ran;
                 }
                 let tab = need_tab()?;
