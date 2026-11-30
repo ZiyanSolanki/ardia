@@ -45,6 +45,8 @@ import { launchCommitted } from "./state/telemetry/journeys";
 import { consentToken } from "./state/telemetry/choice";
 import { markFirstWindow } from "./state/telemetry/track";
 import { noteWindowRoot } from "./state/telemetry/windowRootCounts";
+import { noteDialogFieldTabStep } from "./state/telemetry/dialogFieldTabCounts";
+import { watchFieldTabSteps } from "./components/ui/fieldTabStops";
 
 probeStore("browser", useBrowser);
 installErrorReporting();
@@ -72,6 +74,7 @@ startReader();
 startHiddenElements();
 startSync();
 startTelemetry();
+watchFieldTabSteps(noteDialogFieldTabStep);
 const launchConsent = consentToken();
 startKillSwitches();
 startProgramControl();

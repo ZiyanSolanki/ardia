@@ -3,6 +3,7 @@ import { Animated, findNodeHandle, Pressable, StyleSheet, View, type DimensionVa
 import { curve, duration } from "./motion";
 import { Panel } from "./Panel";
 import { Text } from "./Text";
+import { FieldTabStops } from "./fieldTabStops";
 import { useTheme } from "./theme";
 import { perLook, proseLineHeight, radius, shadow, sheetWidth, space, type SheetSize, type Space } from "./tokens";
 
@@ -54,7 +55,7 @@ export function Dialog({
       shadow={shadow.dialog}
       style={place ? { position: "absolute", ...place, width: surfaceWidth, padding } : { width: surfaceWidth, maxHeight, padding }}
     >
-      {content}
+      <FieldTabStops>{content}</FieldTabStops>
     </Panel>
   );
   if (place)
