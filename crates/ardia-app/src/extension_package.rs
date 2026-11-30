@@ -8,18 +8,12 @@ use crate::plugins::beneath::Folder;
 
 pub const MANIFEST_UNREADABLE: &str = "Manifest file is missing or unreadable";
 const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
-const MAX_ICON_BYTES: usize = 180 * 1024;
+const MAX_ICON_BYTES: usize = 1024 * 1024;
+const MAX_ICON_SIDE: u32 = 2048;
+const MAX_ICON_DECODE: u64 = 32 * 1024 * 1024;
 const ICON_SIZE: i64 = 128;
-const ICON_TYPES: [(&str, &str); 8] = [
-    ("png", "image/png"),
-    ("jpg", "image/jpeg"),
-    ("jpeg", "image/jpeg"),
-    ("gif", "image/gif"),
-    ("svg", "image/svg+xml"),
-    ("webp", "image/webp"),
-    ("ico", "image/x-icon"),
-    ("bmp", "image/bmp"),
-];
+const ICON_PREVIEW: u32 = 128;
+const ICON_TYPES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "ico", "bmp"];
 
 fn strip_relaxed_json(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
@@ -169,7 +163,7 @@ fn icon_path(icons: Option<&Value>, size: i64) -> Option<String> {
     }
 }
 
-fn icon_relative(relative: &str) -> Option<(String, &'static str)> {
+fn icon_relative(relative: &str) -> Option<String> {
     let rel = Path::new(relative.trim_start_matches('/'));
     let mut parts = Vec::new();
     for component in rel.components() {
@@ -180,21 +174,39 @@ fn icon_relative(relative: &str) -> Option<(String, &'static str)> {
         }
     }
     let extension = rel.extension()?.to_str()?.to_ascii_lowercase();
-    let (_, mime) = ICON_TYPES
-        .iter()
-        .find(|(kind, _)| *kind == extension.as_str())?;
-    (!parts.is_empty()).then(|| (parts.join("/"), *mime))
+    (ICON_TYPES.contains(&extension.as_str()) && !parts.is_empty()).then(|| parts.join("/"))
+}
+
+fn icon_preview(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_ICON_SIDE);
+    limits.max_image_height = Some(MAX_ICON_SIDE);
+    limits.max_alloc = Some(MAX_ICON_DECODE);
+    reader.limits(limits);
+    let decoded = reader.decode().ok()?;
+    let shown = if decoded.width() > ICON_PREVIEW || decoded.height() > ICON_PREVIEW {
+        decoded.thumbnail(ICON_PREVIEW, ICON_PREVIEW)
+    } else {
+        decoded
+    };
+    let mut png = Vec::new();
+    shown
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
 }
 
 fn icon_data(folder: &Folder, relative: &str) -> Option<String> {
-    let (relative, mime) = icon_relative(relative)?;
     let bytes = folder
-        .read_path_bounded(&relative, MAX_ICON_BYTES)
+        .read_path_bounded(&icon_relative(relative)?, MAX_ICON_BYTES)
         .ok()
         .flatten()
         .filter(|bytes| !bytes.is_empty())?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Some(format!("data:{mime};base64,{encoded}"))
+    let encoded = base64::engine::general_purpose::STANDARD.encode(icon_preview(&bytes)?);
+    Some(format!("data:image/png;base64,{encoded}"))
 }
 
 fn strings(list: Option<&Value>) -> Vec<String> {
@@ -284,11 +296,24 @@ mod tests {
         dir
     }
 
-    fn png_data(bytes: &[u8]) -> String {
-        format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        )
+    fn png_of(width: u32, height: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgba8(width, height)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    fn preview_side(uri: &Value) -> (u32, u32) {
+        let encoded = uri
+            .as_str()
+            .and_then(|uri| uri.strip_prefix("data:image/png;base64,"))
+            .expect("a PNG data URI");
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        let shown = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap();
+        (shown.width(), shown.height())
     }
 
     #[test]
@@ -301,7 +326,7 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(dir.join("art")).unwrap();
-        std::fs::write(dir.join("art/icon128.png"), [1u8, 2, 3]).unwrap();
+        std::fs::write(dir.join("art/icon128.png"), png_of(300, 150)).unwrap();
         std::fs::write(
             dir.join("manifest.json"),
             r#"{
@@ -330,7 +355,7 @@ mod tests {
                 "Read your browsing history"
             ])
         );
-        assert_eq!(info["icon"], png_data(&[1, 2, 3]));
+        assert_eq!(preview_side(&info["icon"]), (128, 64));
         assert_eq!(info["path"], dir.to_string_lossy().as_ref());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -419,20 +444,35 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_over_its_limit_is_left_out() {
+    fn an_icon_is_previewed_only_within_its_byte_side_and_decode_limits() {
         let dir = folder("large");
-        std::fs::write(dir.join("big.png"), vec![7u8; MAX_ICON_BYTES + 1]).unwrap();
-        std::fs::write(dir.join("fits.png"), vec![7u8; MAX_ICON_BYTES]).unwrap();
+        let mut big = png_of(4, 4);
+        big.resize(MAX_ICON_BYTES + 1, 0);
+        std::fs::write(dir.join("big.png"), big).unwrap();
+        std::fs::write(dir.join("wide.png"), png_of(MAX_ICON_SIDE + 1, 1)).unwrap();
+        std::fs::write(dir.join("mislabeled.jpg"), png_of(64, 64)).unwrap();
+        std::fs::write(dir.join("noise.png"), [7u8; 64]).unwrap();
+        std::fs::write(
+            dir.join("outside.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/hosts"/></svg>"#,
+        )
+        .unwrap();
         let opened = Folder::open_chosen(&dir).unwrap();
         assert_eq!(icon_data(&opened, "big.png"), None);
+        assert_eq!(icon_data(&opened, "wide.png"), None, "over the side limit");
+        assert_eq!(icon_data(&opened, "noise.png"), None);
         assert_eq!(
-            icon_data(&opened, "fits.png"),
-            Some(png_data(&vec![7u8; MAX_ICON_BYTES]))
+            icon_data(&opened, "outside.svg"),
+            None,
+            "SVG isn't previewed"
         );
-        assert!(
-            png_data(&vec![7u8; MAX_ICON_BYTES]).len() < 256 * 1024,
-            "the sheet's data URI decoder takes every icon this reads"
+        let shown = icon_data(&opened, "mislabeled.jpg").map(Value::String);
+        assert_eq!(
+            shown.as_ref().map(preview_side),
+            Some((64, 64)),
+            "the format comes from the bytes"
         );
+        assert!(shown.unwrap().as_str().unwrap().len() < 256 * 1024);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -446,10 +486,8 @@ mod tests {
         assert_eq!(icon_data(&opened, "a.txt"), None);
         assert_eq!(icon_data(&opened, "missing.png"), None);
         assert_eq!(icon_data(&opened, "empty.png"), None);
-        assert_eq!(
-            icon_relative("/./art/a.SVG"),
-            Some(("art/a.SVG".into(), "image/svg+xml"))
-        );
+        assert_eq!(icon_relative("/./art/a.PNG"), Some("art/a.PNG".into()));
+        assert_eq!(icon_relative("art/a.svg"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
