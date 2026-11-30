@@ -795,6 +795,7 @@ pub fn install(
     #[cfg(target_os = "macos")]
     crate::scripting::mac::install(cx, coordinator.clone());
     crate::profiling::observe_keys(cx);
+    crate::pip_activation::install(&coordinator);
     crate::system_contrast::install(cx, &coordinator);
     crate::screen_lock::install(&coordinator);
     {

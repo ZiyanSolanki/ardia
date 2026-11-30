@@ -76,6 +76,12 @@ const REVIEWED: &[(&str, &str)] = &[
     ("ntp_extras.rs set_sharing thread", "no-telemetry"),
     ("page_swipe.rs hit_chain block", "per-event"),
     ("peek_links.rs watch_mouse block", "per-event"),
+    ("pip_activation.rs observe_app block", "per-event"),
+    ("pip_activation.rs observe_keys block", "no-telemetry"),
+    (
+        "pip_activation.rs observe_workspace_activations block",
+        "no-telemetry",
+    ),
     ("plugins/fetch.rs resolve_within thread", "no-telemetry"),
     ("plugins/official.rs download thread", "no-telemetry"),
     ("plugins/process.rs spawn thread", "per-event"),

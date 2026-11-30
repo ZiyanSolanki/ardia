@@ -103,6 +103,7 @@ pub mod page_script;
 pub mod page_swipe;
 pub mod peek_links;
 pub mod pin_handoff;
+pub mod pip_activation;
 pub mod pip_telemetry;
 pub mod plugins;
 pub mod pointer_hold;

@@ -1270,15 +1270,27 @@ impl AppCoordinator {
 
     #[cfg(target_os = "macos")]
     fn app_main_window(&self) -> Option<WindowId> {
-        let main = crate::hosted_input::main_window()?;
-        let engine_window = {
-            let side = self.side.get()?.try_borrow().ok()?;
-            side.hosted
-                .iter()
-                .find(|(_, (native, _))| native.handle().as_ptr() as usize == main)
-                .map(|(engine_window, _)| *engine_window)?
-        };
+        let engine_window = self.hosted_engine_window(crate::hosted_input::main_window()?)?;
         self.bridge.lock().windows.by_right(&engine_window).cloned()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn window_of_native(&self, native: usize) -> Option<WindowId> {
+        let engine_window = self.hosted_engine_window(native)?;
+        self.bridge
+            .try_lock()?
+            .windows
+            .by_right(&engine_window)
+            .cloned()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn hosted_engine_window(&self, native: usize) -> Option<EngineWindowId> {
+        let side = self.side.get()?.try_borrow().ok()?;
+        side.hosted
+            .iter()
+            .find(|(_, (window, _))| window.handle().as_ptr() as usize == native)
+            .map(|(engine_window, _)| *engine_window)
     }
 
     fn focus_browser_window(&self, window: Option<&WindowId>) {
