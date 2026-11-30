@@ -3,7 +3,7 @@ import { Animated, findNodeHandle, Pressable, StyleSheet, View, type DimensionVa
 import { curve, duration } from "./motion";
 import { Panel } from "./Panel";
 import { Text } from "./Text";
-import { FieldTabStops } from "./fieldTabStops";
+import { FieldTabStops } from "./FieldTabStops";
 import { useTheme } from "./theme";
 import { perLook, proseLineHeight, radius, shadow, sheetWidth, space, type SheetSize, type Space } from "./tokens";
 

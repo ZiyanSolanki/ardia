@@ -11,14 +11,14 @@ import { capsule, monoFace, opacity, perLook, proseLineHeight, radius, space, fo
 import { useHover } from "./useHover";
 import { useNativeForm } from "./nativeForm";
 import { useHeldEscape, useKeyDownEvents, type ExtraKeyProps } from "./fieldKeys";
-import { useFieldTabStop } from "./fieldTabStops";
+import { useFieldTabStop } from "./FieldTabStops";
 
 const SEARCH_KEYS = [{ key: "Escape" }];
 const SEARCH_KEYS_WITH_ENTER = [{ key: "Escape" }, { key: "Enter" }, { key: "Enter", shiftKey: true }];
 const SEARCH_KEYS_WITH_ARROWS = [{ key: "Escape" }, { key: "Enter" }, { key: "Enter", shiftKey: true }, { key: "ArrowUp" }, { key: "ArrowDown" }];
 const BARE_SEARCH = { glyph: 13, glyphBox: 16 } as const;
 const ESCAPE_KEY = [{ key: "Escape" }];
-const TAB_KEYS = [{ key: "Tab" }, { key: "Tab", shiftKey: true }];
+const TAB_KEYS = [false, true].map((shiftKey) => ({ key: "Tab", shiftKey, altKey: false, ctrlKey: false, metaKey: false }));
 const ESCAPE_AND_TAB_KEYS = [...ESCAPE_KEY, ...TAB_KEYS];
 
 export function SearchField({
@@ -152,10 +152,14 @@ export function TextField({
 }) {
   const theme = useTheme();
   const input = useRef<TextInput>(null);
-  const tabStep = useFieldTabStop(() => {
-    input.current?.focus();
-    input.current?.setSelection(0, value.length);
-  }, !disabled);
+  const tabStep = useFieldTabStop(
+    () => {
+      input.current?.focus();
+      input.current?.setSelection(0, value.length);
+    },
+    (found) => input.current?.measureInWindow((x, y) => found([y, x])),
+    !disabled && !multiline,
+  );
   const keyDownEvents = useKeyDownEvents(tabStep ? (onEscape ? ESCAPE_AND_TAB_KEYS : TAB_KEYS) : onEscape ? ESCAPE_KEY : undefined, extraKeys);
   return (
     <OutsidePressArea style={[{ width, opacity: disabled ? opacity.disabled : 1 }, style]}>
@@ -193,7 +197,7 @@ export function TextField({
           keyDownEvents={keyDownEvents}
           onKeyDown={(e) => {
             if (e.nativeEvent.key === "Escape") onEscape?.();
-            else if (e.nativeEvent.key === "Tab" && tabStep) tabStep(!!e.nativeEvent.shiftKey);
+            else if (e.nativeEvent.key === "Tab" && tabStep && !e.nativeEvent.altKey && !e.nativeEvent.ctrlKey && !e.nativeEvent.metaKey) tabStep(!!e.nativeEvent.shiftKey);
             else if (onExtraKey?.(e.nativeEvent)) e.stopPropagation();
           }}
           style={[{ ...typeScale.body, color: theme.textPrimary, paddingVertical: 0 }, multiline && multilineText(), mono && monoFace()]}

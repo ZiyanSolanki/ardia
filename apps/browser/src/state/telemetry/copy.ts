@@ -233,7 +233,7 @@ export const WHATS_SENT: { title: string; items: string[] }[] = [
       "When you import passwords from another browser or from a CSV file: how many passwords Ardia tried to save, how many it saved, how many the password store refused (invalid, or already saved), how many it didn't store in time, and how many failed for another reason, once per import. Never which sites, usernames or passwords",
       "How many times the pointer was hidden by a page, or still showed a page's own pointer (like a text cursor), over Ardia's sidebar, toolbar or panels and Ardia put the arrow back, and how many of those had hidden it, summed up once an hour. Never which page",
       "How many times zooming a page with the mouse wheel changed its zoom by a step, and how many of those came from several wheel clicks that reached the page as one event, summed up once an hour. Never which page or site",
-      "How many times the Tab key moved you from one text field to another in a dialog (such as Add Search Engine), summed up once an hour. Never which dialog or what you typed",
+      "How many times the Tab key asked to move from one text field to another in a dialog (such as Add Search Engine), summed up once an hour. Never which dialog or what you typed",
     ],
   },
   {

@@ -395,7 +395,7 @@ test("the linux build keeps every Windows twin out", { timeout: 120000 }, async 
 
 const MAC_TWINS = [
   ["lib/platformTerms", ""],
-  ["lib/platformFeatures", ""],
+  ["lib/platformFeatures", ".mac"],
   ["state/commands/keyText", ""],
   ["state/telemetry/copyWords", ""],
   ["lib/platformChrome", ".mac"],

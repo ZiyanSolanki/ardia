@@ -46,7 +46,7 @@ import { consentToken } from "./state/telemetry/choice";
 import { markFirstWindow } from "./state/telemetry/track";
 import { noteWindowRoot } from "./state/telemetry/windowRootCounts";
 import { noteDialogFieldTabStep } from "./state/telemetry/dialogFieldTabCounts";
-import { watchFieldTabSteps } from "./components/ui/fieldTabStops";
+import { watchFieldTabSteps } from "./components/ui/FieldTabStops";
 
 probeStore("browser", useBrowser);
 installErrorReporting();
