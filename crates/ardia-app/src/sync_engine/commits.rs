@@ -208,7 +208,7 @@ impl Writer {
             }
         }
         let saved_doc =
-            super::store::migrate::editable_legacy_doc(deferred.fs.as_ref(), &deferred.data_dir)
+            super::store::migrate::waiting_legacy_doc(deferred.fs.as_ref(), &deferred.data_dir)
                 .map_err(CommitError::Io)?;
         let Some(meta) = edit.onto(&saved_doc) else {
             return Err(no_longer_applies());
@@ -217,15 +217,14 @@ impl Writer {
             deferred.written = saved_doc;
             Ok(())
         } else {
-            let dir = ardia_state::DataDir::new(&deferred.data_dir);
-            match ardia_state::persistence::documents::save_sync(&dir, &meta) {
-                Ok(true) => {
-                    deferred.written = meta;
-                    Ok(())
-                }
-                Ok(false) => Err(CommitError::Io("sync.json wasn't written".into())),
-                Err(problem) => Err(CommitError::Io(problem.to_string())),
-            }
+            super::store::migrate::patch_legacy_doc(
+                deferred.fs.as_ref(),
+                &deferred.data_dir,
+                &saved_doc,
+                &meta,
+            )
+            .map(|written| deferred.written = written)
+            .map_err(CommitError::Io)
         };
         if outcome.is_ok() {
             edit.apply_live(&mut doc.lock());
@@ -259,16 +258,17 @@ impl Writer {
                 ))));
             }
         }
-        let dir = ardia_state::DataDir::new(&deferred.data_dir);
-        let saved = ardia_state::persistence::documents::save_sync(&dir, &meta);
-        let outcome = match saved {
-            Ok(true) => {
-                deferred.written = meta;
-                Ok(self.at)
-            }
-            Ok(false) => Err(CommitError::Io("sync.json wasn't written".into())),
-            Err(problem) => Err(CommitError::Io(problem.to_string())),
-        };
+        let outcome = super::store::migrate::patch_legacy_doc(
+            deferred.fs.as_ref(),
+            &deferred.data_dir,
+            &deferred.written,
+            &meta,
+        )
+        .map(|written| {
+            deferred.written = written;
+            self.at
+        })
+        .map_err(CommitError::Io);
         drop(held);
         outcome.map_err(|problem| self.failed(problem))
     }

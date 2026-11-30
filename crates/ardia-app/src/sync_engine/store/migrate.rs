@@ -131,37 +131,85 @@ pub fn still_deferred(fs: &dyn Durable, data_dir: &Path) -> io::Result<bool> {
     }
     let head = super::read_head_doc(fs, data_dir)
         .map_err(|problem| io::Error::other(problem.to_string()))?;
+    if legacy_consumed(fs, data_dir, &legacy, &bytes, &marks_of_head(head.as_ref()))? {
+        return Ok(false);
+    }
+    fs.read(&store_root(data_dir).join(MARKER))?;
     let marks = marks(fs, data_dir, head.as_ref());
     Ok(!legacy_consumed(fs, data_dir, &legacy, &bytes, &marks)?)
 }
 
-pub fn editable_legacy_doc(fs: &dyn Durable, data_dir: &Path) -> Result<SyncDoc, String> {
+fn patch_value(raw: &mut Value, before: &Value, after: &Value) {
+    match (before, after) {
+        (Value::Object(was), Value::Object(now)) => {
+            if !raw.is_object() {
+                *raw = Value::Object(Map::new());
+            }
+            let Some(target) = raw.as_object_mut() else {
+                return;
+            };
+            for (key, value) in now {
+                match was.get(key) {
+                    Some(old) if old == value => {}
+                    Some(old) => {
+                        patch_value(target.entry(key.clone()).or_insert(Value::Null), old, value)
+                    }
+                    None => {
+                        target.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            for key in was.keys() {
+                if !now.contains_key(key) {
+                    target.remove(key);
+                }
+            }
+        }
+        _ if before != after => *raw = after.clone(),
+        _ => {}
+    }
+}
+
+pub fn waiting_legacy_doc(fs: &dyn Durable, data_dir: &Path) -> Result<SyncDoc, String> {
+    match read_legacy_doc(fs, data_dir) {
+        Ok(LegacyDoc::Doc(doc)) => Ok(*doc),
+        Ok(_) => Err("sync.json isn't waiting to move anymore".into()),
+        Err(problem) => Err(format!("sync.json couldn't be read: {problem}")),
+    }
+}
+
+pub fn patch_legacy_doc(
+    fs: &dyn Durable,
+    data_dir: &Path,
+    before: &SyncDoc,
+    after: &SyncDoc,
+) -> Result<SyncDoc, String> {
     let bytes = fs
         .read(&data_dir.join(LEGACY_DOC))
         .map_err(|problem| format!("sync.json couldn't be read: {problem}"))?
         .ok_or_else(|| "sync.json is gone".to_owned())?;
-    let LegacyDoc::Doc(doc) = parse_legacy_doc(&bytes) else {
+    if !matches!(parse_legacy_doc(&bytes), LegacyDoc::Doc(_)) {
         return Err("sync.json isn't waiting to move anymore".into());
-    };
-    let raw: Value = serde_json::from_slice(&bytes)
-        .map_err(|problem| format!("sync.json couldn't be read: {problem}"))?;
-    let decoded = doc.to_value();
-    let width = |value: Option<&Value>| match value {
-        Some(Value::Object(map)) => map.len(),
-        Some(Value::Array(list)) => list.len(),
-        _ => 0,
-    };
-    let lossy = raw.as_object().is_some_and(|fields| {
-        fields
-            .iter()
-            .any(|(name, value)| width(Some(value)) > width(decoded.get(name)))
-    });
-    if lossy {
-        return Err(
-            "sync.json holds an entry this version can't read, so it isn't rewritten".into(),
-        );
     }
-    Ok(*doc)
+    let mut raw: Value = serde_json::from_slice(&bytes)
+        .map_err(|problem| format!("sync.json couldn't be read: {problem}"))?;
+    patch_value(&mut raw, &before.to_value(), &after.to_value());
+    let version = raw
+        .get("v")
+        .and_then(Value::as_u64)
+        .unwrap_or(DOCUMENT_VERSION);
+    let dir = ardia_state::DataDir::new(data_dir);
+    match ardia_state::persistence::documents::write_versioned(
+        &dir,
+        LEGACY_DOC,
+        "v",
+        version,
+        raw.clone(),
+    ) {
+        Ok(true) => Ok(SyncDoc::from_value(&raw)),
+        Ok(false) => Err("sync.json wasn't written".into()),
+        Err(problem) => Err(problem.to_string()),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -688,6 +736,17 @@ fn current_generation(fs: &dyn Durable, data_dir: &Path) -> Option<u64> {
         .read(&store_root(data_dir).join(super::codec::CURRENT))
         .ok()??;
     super::codec::decode_current(&bytes)
+}
+
+fn marks_of_head(head: Option<&SyncDoc>) -> Marks {
+    let mut found = Marks::default();
+    if let Some(head) = head {
+        found.inputs.extend(input_of(head.extra.get(LEGACY_INPUT)));
+        if let Some(device) = head.extra.get(LEGACY_STOPPED).and_then(Value::as_str) {
+            found.stopped.push(device.to_owned());
+        }
+    }
+    found
 }
 
 fn marks(fs: &dyn Durable, data_dir: &Path, head: Option<&SyncDoc>) -> Marks {
@@ -3675,18 +3734,43 @@ mod tests {
     }
 
     #[test]
-    fn a_sync_json_with_an_entry_this_version_cant_read_is_never_rewritten() {
+    fn an_edit_to_a_waiting_sync_json_keeps_every_entry_this_version_cant_read() {
         let _quiet = quiet();
         let dir = tempfile::tempdir().unwrap();
         fixture("with-device", dir.path());
         let path = dir.path().join(LEGACY_DOC);
         let mut doc: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert!(editable_legacy_doc(&RealFs, dir.path()).is_ok());
+        doc["types"] = json!({ "history": false, "future": "a value from a newer build" });
         doc["profiles"]["broken"] = json!(5);
         std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let before = waiting_legacy_doc(&RealFs, dir.path()).unwrap();
+        let mut after = before.clone();
+        after.types.insert("tabs".into(), false);
+        patch_legacy_doc(&RealFs, dir.path(), &before, &after).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved["types"]["history"],
+            json!(false),
+            "an unrelated setting survives"
+        );
+        assert_eq!(saved["types"]["future"], doc["types"]["future"]);
+        assert_eq!(saved["types"]["tabs"], json!(false));
+        assert_eq!(
+            saved["profiles"], doc["profiles"],
+            "every link survives, readable or not"
+        );
+        assert_eq!(saved["deviceId"], doc["deviceId"]);
+    }
+
+    #[test]
+    fn a_marker_that_cant_be_read_is_an_error_when_the_head_doesnt_settle_it() {
+        let _quiet = quiet();
+        let dir = tempfile::tempdir().unwrap();
+        fixture("with-device", dir.path());
+        std::fs::create_dir_all(store_root(dir.path()).join(MARKER)).unwrap();
         assert!(
-            editable_legacy_doc(&RealFs, dir.path()).is_err(),
-            "decoding would drop the profile links, so the file isn't edited"
+            still_deferred(&RealFs, dir.path()).is_err(),
+            "an unreadable marker isn't taken as 'not consumed'"
         );
     }
 
