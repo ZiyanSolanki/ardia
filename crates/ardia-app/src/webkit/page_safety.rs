@@ -172,6 +172,7 @@ pub fn close_main_pump() {
         drop(job.into_inner());
     }
     answer_parked_challenges();
+    crate::webkit::downloads::answer_waiting_destinations();
     drop(closed);
 }
 

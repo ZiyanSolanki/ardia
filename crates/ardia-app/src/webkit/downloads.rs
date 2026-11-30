@@ -247,13 +247,37 @@ mod mac {
         })
     }
 
-    struct MainOnly<T>(T);
+    pub(super) type Destination = Box<dyn FnOnce(Option<(Option<PathBuf>, bool)>)>;
 
-    unsafe impl<T> Send for MainOnly<T> {}
+    pub(super) fn park_destination(accept: Destination) -> u64 {
+        let id = NEXT_DESTINATION.with(|next| {
+            let id = next.get() + 1;
+            next.set(id);
+            id
+        });
+        DESTINATIONS.with(|parked| parked.borrow_mut().insert(id, accept));
+        id
+    }
 
-    impl<T> MainOnly<T> {
-        fn into_inner(self) -> T {
-            self.0
+    pub(super) fn give_destination(id: u64, target: Option<PathBuf>, replacing: bool) {
+        if MainThreadMarker::new().is_none() {
+            crate::counted::main_queue::later_under(
+                crate::counted::token(),
+                std::time::Duration::ZERO,
+                move || give_destination(id, target, replacing),
+            );
+            return;
+        }
+        let accept = DESTINATIONS.with(|parked| parked.borrow_mut().remove(&id));
+        if let Some(accept) = accept {
+            accept(Some((target, replacing)));
+        }
+    }
+
+    pub fn answer_waiting_destinations() {
+        let parked = DESTINATIONS.with(|parked| std::mem::take(&mut *parked.borrow_mut()));
+        for (_, accept) in parked {
+            accept(None);
         }
     }
 
@@ -262,6 +286,8 @@ mod mac {
         static DELEGATE: RefCell<Option<Retained<DownloadDelegate>>> = const { RefCell::new(None) };
         static TICK_QUEUED: Cell<bool> = const { Cell::new(false) };
         static RESUME_HOSTS: RefCell<HashMap<(String, bool), Retained<WKWebView>>> = RefCell::new(HashMap::new());
+        static DESTINATIONS: RefCell<HashMap<u64, Destination>> = RefCell::new(HashMap::new());
+        static NEXT_DESTINATION: Cell<u64> = const { Cell::new(0) };
     }
 
     fn resume_host(profile: &str, private: bool) -> Option<Retained<WKWebView>> {
@@ -645,22 +671,25 @@ mod mac {
             return;
         };
         let name_for_panel = name;
-        let accept = MainOnly(accept);
+        let parked = park_destination(Box::new(move |resolved| {
+            let Some((folder, ask)) = resolved else {
+                accept(None, false);
+                return;
+            };
+            let folder = folder.unwrap_or(fallback);
+            if !ask || background() {
+                accept(Some(folder.join(&name_for_panel)), false);
+            } else {
+                ask_where(
+                    folder,
+                    name_for_panel,
+                    Box::new(move |chosen| accept(chosen, true)),
+                );
+            }
+        }));
         (services.resolve)(
             profile,
-            Box::new(move |folder, ask| {
-                let accept = accept.into_inner();
-                let folder = folder.unwrap_or(fallback);
-                if !ask || background() {
-                    accept(Some(folder.join(&name_for_panel)), false);
-                } else {
-                    ask_where(
-                        folder,
-                        name_for_panel,
-                        Box::new(move |chosen| accept(chosen, true)),
-                    );
-                }
-            }),
+            Box::new(move |folder, ask| give_destination(parked, folder, ask)),
         );
     }
 
@@ -1117,7 +1146,7 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{adopt, command, count, release_private_hosts};
+pub use mac::{adopt, answer_waiting_destinations, command, count, release_private_hosts};
 
 #[cfg(not(target_os = "macos"))]
 pub fn command(_: &str, _: &str) {}
@@ -1148,6 +1177,32 @@ mod tests {
                 ),
             ],
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_download_destination_is_never_answered_off_the_main_thread_and_is_answered_at_quit() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        type Resolved = Option<(Option<PathBuf>, bool)>;
+        let got: Rc<RefCell<Vec<Resolved>>> = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&got);
+        let id = super::mac::park_destination(Box::new(move |resolved| {
+            seen.borrow_mut().push(resolved);
+        }));
+        super::mac::give_destination(id, Some(PathBuf::from("/tmp/x")), true);
+        assert!(
+            got.borrow().is_empty(),
+            "a test thread isn't the main thread, so the answer waits for it"
+        );
+        super::mac::answer_waiting_destinations();
+        assert_eq!(
+            *got.borrow(),
+            vec![None],
+            "a waiting download is cancelled at quit"
+        );
+        super::mac::answer_waiting_destinations();
+        assert_eq!(got.borrow().len(), 1);
     }
 
     use super::*;
