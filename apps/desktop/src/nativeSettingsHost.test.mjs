@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { desktopMode } from "../desktopModes.ts";
@@ -9,7 +9,8 @@ const APP = fileURLToPath(new URL("../", import.meta.url));
 const LOADER = fileURLToPath(new URL("../scripts/host-test-loader.mjs", import.meta.url));
 const MODE = desktopMode(process.env.ARDIA_DESKTOP_MODE ?? "linux");
 const NO_WEBKIT_TWIN = `platformFeatures.${MODE}`;
-const MODE_HAS_WEBKIT = !existsSync(new URL(`../../browser/src/lib/${NO_WEBKIT_TWIN}.ts`, import.meta.url));
+const MODE_TWIN = new URL(`../../browser/src/lib/${NO_WEBKIT_TWIN}.ts`, import.meta.url);
+const MODE_HAS_WEBKIT = !existsSync(MODE_TWIN) || /\bwebKit: true\b/.test(readFileSync(MODE_TWIN, "utf8"));
 
 const platformHook = (twin) => `import { registerHooks } from "node:module";
 registerHooks({ resolve(specifier, context, next) {
