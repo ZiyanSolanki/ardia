@@ -211,6 +211,7 @@
   "usage_counts.command_bar_closed_by_profile_switch": "Floating command bars closed because the window switched profile under them (a sidebar swipe, the profile menu or a shortcut), as 0.2.49 did",
   "usage_counts.command_bar_swipes_through": "Trackpad scroll gestures (any direction) that began over the window while the command bar was open and were let through to what is underneath, such as the sidebar or address field swipes",
   "usage_counts.dropped_crx_staging_reclaimed": "Leftover copies of dropped .crx files removed at launch, left by a quit before their install finished",
+  "usage_counts.engine_host_input_rejected": "Linux and Windows only: messages from the engine dropped unread because they were over the size limit, malformed, named a tab with another window or profile, went past the unanswered confirmation limit, or answered a quit or download confirmation that had already ended",
   "usage_counts.file_icons_dropped_waiting": "File icon requests dropped from the full drawing queue",
   "usage_counts.incoming_links_settings": "Links from other apps that opened a Settings pane instead of a tab",
   "usage_counts.little_ardia_page_focus_kept_on_chrome_press": "Presses on Little Ardia's bar or other chrome that left keyboard focus with the page, as the old app's chrome never took it",

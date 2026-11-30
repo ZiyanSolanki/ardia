@@ -790,10 +790,11 @@ impl AppCoordinator {
                     self.open_last_window_or_new(crate::last_window::LastWindowSource::Dock);
                 }
             }
-            EngineEvent::MenuCommand { command, .. } if command == "terminateRequested" => {
-                self.terminate_requested();
+            EngineEvent::MenuCommand { command, arg } if command == "terminateRequested" => {
+                self.terminate_requested(arg.as_deref());
             }
-            EngineEvent::MenuCommand { command, .. } if command == "terminateUnanswered" => {
+            EngineEvent::MenuCommand { command, arg } if command == "terminateUnanswered" => {
+                self.engine_quit_unanswered(arg.as_deref());
                 ardia_telemetry::counts::count("system_quits_unanswered");
             }
             EngineEvent::MenuCommand { command, .. } if command == "closedForeignWindow" => {
@@ -1919,9 +1920,10 @@ impl AppCoordinator {
             .lock()
             .prompts
             .release(&PromptKey::CloseWithDownloads(request));
-        if let Some(engine) = self.engine()
-            && let Err(problem) = engine.resolve_close_with_downloads(request, close)
-        {
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        if let Err(problem) = engine.resolve_close_with_downloads(request, close) {
             log::warn!("the downloads question didn't reach the engine: {problem}");
         }
     }
@@ -1968,6 +1970,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn resync(&self) {
+        self.drop_stale_quit_handoff();
         let Some(engine) = self.engine() else {
             return;
         };

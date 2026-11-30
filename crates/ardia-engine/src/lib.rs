@@ -340,7 +340,14 @@ pub trait BrowserEngine {
     }
 
     fn answer_terminate(&self, quit: bool) -> EngineResult<()> {
-        self.global(GlobalCommand::AnswerTerminate { quit })
+        self.answer_terminate_attempt(quit, None)
+    }
+
+    fn answer_terminate_attempt(&self, quit: bool, attempt: Option<&str>) -> EngineResult<()> {
+        self.global(GlobalCommand::AnswerTerminate {
+            quit,
+            attempt: attempt.map(str::to_owned),
+        })
     }
 
     fn resolve_close_with_downloads(&self, request: u64, close_anyway: bool) -> EngineResult<()> {

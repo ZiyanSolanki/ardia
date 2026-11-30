@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::BrowserEngine;
 use crate::abi::{self, AcEngineDispatch, AcEngineSetEventSink, ServiceRoute, c_string, text_of};
 use crate::bridge_event::{
-    DECIMAL_ID_FIELDS, MAC_ONLY_EVENTS, TAB_TOPIC_EVENTS, decode_bridge_value,
+    APP_OWNED_EVENTS, DECIMAL_ID_FIELDS, MAC_ONLY_EVENTS, TAB_TOPIC_EVENTS, decode_bridge_value,
 };
 use crate::commands::*;
 use crate::engine_api::host_reply_error;
@@ -23,6 +23,7 @@ use crate::loader::EngineLibrary;
 use crate::policy::{DefaultPolicy, HostPolicy};
 use crate::reply::{Finally, Reply};
 use crate::services::{SecretValue, ServiceArgs, ServiceName};
+use crate::types::wire_u64;
 use crate::types::*;
 
 pub use crate::engine_api::{
@@ -43,7 +44,57 @@ pub fn standalone_api_entry(library: &EngineLibrary) -> EngineResult<ApiEntry> {
         ))
     })
 }
-pub type Sink = Arc<dyn Fn(&str, &str) + Send + Sync>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostPayload<'a> {
+    Json(&'a str),
+    TooLarge,
+}
+
+pub type Sink = Arc<dyn Fn(&str, HostPayload<'_>) + Send + Sync>;
+
+pub const MAX_HOST_EVENT_BYTES: usize = 4 * 1024 * 1024;
+pub const PENDING_CONFIRMATION_LIMIT: usize = 16;
+pub const MAX_PROMPT_EVENT_BYTES: usize = 64 * 1024;
+pub const MAX_OFFER_EVENT_BYTES: usize = 2 * 1024 * 1024 + 64 * 1024;
+
+const PROMPT_EVENTS: &[&str] = &[
+    "permissionRequest",
+    "extensionInstallPrompt",
+    "deviceChooser",
+    "castDialog",
+    "passwordPrompt",
+    "autofillPrompt",
+    "externalApp",
+    "confirmCloseWithDownloads",
+];
+
+static REJECTION_COUNTER: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+pub fn count_rejected_host_input_with(counter: fn()) {
+    let _ = REJECTION_COUNTER.set(counter);
+}
+
+enum Bounded {
+    Missing,
+    Text(String),
+    TooLong,
+}
+
+fn text_within(text: *const c_char, limit: usize) -> Bounded {
+    if text.is_null() {
+        return Bounded::Missing;
+    }
+    let bytes = text.cast::<u8>();
+    let mut length = 0;
+    while length <= limit {
+        if unsafe { *bytes.add(length) } == 0 {
+            let read = unsafe { std::slice::from_raw_parts(bytes, length) };
+            return Bounded::Text(String::from_utf8_lossy(read).into_owned());
+        }
+        length += 1;
+    }
+    Bounded::TooLong
+}
 
 pub trait DesktopTransport: Send + Sync + 'static {
     fn backend(&self) -> EngineBackend;
@@ -59,6 +110,7 @@ pub trait DesktopTransport: Send + Sync + 'static {
     fn install_sink(&self, sink: Sink) -> EngineResult<()>;
     fn remove_sink(&self) {}
     fn abandon_host_calls(&self);
+    fn cancel_service_calls(&self);
 }
 
 static ATTACHMENT: Mutex<Option<(u64, Sink)>> = Mutex::new(None);
@@ -85,8 +137,13 @@ unsafe extern "C" fn desktop_event(
             .as_ref()
             .filter(|(current, _)| *current == attachment)
             .map(|(_, sink)| sink.clone());
-        if let (Some(sink), Some(topic)) = (sink, text_of(topic)) {
-            sink(&topic, &text_of(json).unwrap_or_else(|| "{}".into()));
+        let (Some(sink), Some(topic)) = (sink, text_of(topic)) else {
+            return;
+        };
+        match text_within(json, MAX_HOST_EVENT_BYTES) {
+            Bounded::Missing => sink(&topic, HostPayload::Json("{}")),
+            Bounded::Text(json) => sink(&topic, HostPayload::Json(&json)),
+            Bounded::TooLong => sink(&topic, HostPayload::TooLarge),
         }
     }));
 }
@@ -222,6 +279,7 @@ impl Drop for ApiTransport {
     fn drop(&mut self) {
         self.link.detach();
         abi::abandon_host_calls(self.instance);
+        abi::cancel_service_calls(self.instance);
     }
 }
 
@@ -266,7 +324,8 @@ impl DesktopTransport for ApiTransport {
         if let Err(error) = self.link.check() {
             return Reply::err(error);
         }
-        abi::call_service(
+        abi::call_service_for(
+            self.instance,
             ServiceRoute::Dispatch(
                 self.api
                     .engine_call
@@ -287,7 +346,8 @@ impl DesktopTransport for ApiTransport {
         if let Err(error) = self.link.check() {
             return Reply::err(error);
         }
-        abi::call_service_secret(
+        abi::call_service_secret_for(
+            self.instance,
             ServiceRoute::Dispatch(
                 self.api
                     .engine_call
@@ -310,12 +370,17 @@ impl DesktopTransport for ApiTransport {
     fn abandon_host_calls(&self) {
         abi::abandon_host_calls(self.instance);
     }
+
+    fn cancel_service_calls(&self) {
+        abi::cancel_service_calls(self.instance);
+    }
 }
 
 pub struct ServiceTransport {
     dispatch: AcEngineDispatch,
     backend: EngineBackend,
     link: NativeLink,
+    instance: u64,
 }
 
 impl ServiceTransport {
@@ -329,6 +394,7 @@ impl ServiceTransport {
             dispatch,
             backend,
             link: NativeLink::here(set_sink),
+            instance: NEXT_TRANSPORT.fetch_add(1, Ordering::Relaxed),
         }
     }
 }
@@ -336,6 +402,7 @@ impl ServiceTransport {
 impl Drop for ServiceTransport {
     fn drop(&mut self) {
         self.link.detach();
+        abi::cancel_service_calls(self.instance);
     }
 }
 
@@ -358,7 +425,13 @@ impl DesktopTransport for ServiceTransport {
         if let Err(error) = self.link.check() {
             return Reply::err(error);
         }
-        abi::call_service(ServiceRoute::Dispatch(self.dispatch), name, profile, args)
+        abi::call_service_for(
+            self.instance,
+            ServiceRoute::Dispatch(self.dispatch),
+            name,
+            profile,
+            args,
+        )
     }
 
     fn engine_call_secret(
@@ -370,7 +443,13 @@ impl DesktopTransport for ServiceTransport {
         if let Err(error) = self.link.check() {
             return Reply::err(error);
         }
-        abi::call_service_secret(ServiceRoute::Dispatch(self.dispatch), name, profile, args)
+        abi::call_service_secret_for(
+            self.instance,
+            ServiceRoute::Dispatch(self.dispatch),
+            name,
+            profile,
+            args,
+        )
     }
 
     fn install_sink(&self, sink: Sink) -> EngineResult<()> {
@@ -382,6 +461,10 @@ impl DesktopTransport for ServiceTransport {
     }
 
     fn abandon_host_calls(&self) {}
+
+    fn cancel_service_calls(&self) {
+        abi::cancel_service_calls(self.instance);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -402,11 +485,13 @@ struct DesktopTab {
     discarded: bool,
     phase: Phase,
     frame: Option<Rect>,
+    pending_frame: Option<Rect>,
     opener: Option<EngineTabId>,
     disposition: String,
     host_documents: u64,
     visibility: u64,
     show_request: VisibilityRequest,
+    moving_to: Option<EngineWindowId>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -447,6 +532,13 @@ impl DesktopState {
         let id = EngineProfileId::from_raw(self.mint()).expect("ids start at one");
         self.profiles.insert(id, name.to_owned());
         id
+    }
+
+    fn profile_id(&self, name: &str) -> Option<EngineProfileId> {
+        self.profiles
+            .iter()
+            .find(|(_, known)| known.as_str() == name)
+            .map(|(id, _)| *id)
     }
 
     fn profile(&self, id: EngineProfileId) -> EngineResult<&str> {
@@ -571,6 +663,7 @@ struct DeferredShow {
 enum Settled {
     Inserted { show: Option<DeferredShow> },
     Release,
+    Failed,
     Gone,
 }
 
@@ -600,6 +693,41 @@ struct DesktopShared {
     bus: EventBus,
     policy: RwLock<Arc<dyn HostPolicy>>,
     state: Mutex<DesktopState>,
+    rejected: AtomicU64,
+}
+
+fn chromium_tab_id(answer: &Value) -> Option<i32> {
+    answer
+        .get("tab")
+        .and_then(Value::as_i64)
+        .and_then(|tab| i32::try_from(tab).ok())
+}
+
+fn acknowledged(verb: &str, answer: &Value) -> EngineResult<()> {
+    if answer.get("ok").and_then(Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        Err(EngineError::BadReply(format!(
+            "{verb} answered without ok: {answer}"
+        )))
+    }
+}
+
+fn evaluated(answer: &Value) -> EngineResult<Option<Value>> {
+    let text = match (answer.get("json"), answer.get("result")) {
+        (Some(json), _) => json,
+        (None, Some(result)) => result,
+        (None, None) => &Value::Null,
+    };
+    match text {
+        Value::Null => Ok(None),
+        Value::String(json) => serde_json::from_str(json)
+            .map(Some)
+            .map_err(|e| EngineError::BadReply(format!("evaluate sent text that isn't JSON: {e}"))),
+        other => Err(EngineError::BadReply(format!(
+            "evaluate answered {other} instead of JSON text"
+        ))),
+    }
 }
 
 fn rect_of(value: Option<&Value>) -> Option<Rect> {
@@ -621,7 +749,19 @@ impl DesktopShared {
         }
     }
 
-    fn deliver(&self, topic: &str, json: &str) {
+    fn reject(&self, why: &str) {
+        self.rejected.fetch_add(1, Ordering::Relaxed);
+        if let Some(counter) = REJECTION_COUNTER.get() {
+            counter();
+        }
+        log::debug!("dropped a message from the desktop host: {why}");
+    }
+
+    fn deliver(&self, topic: &str, payload: HostPayload<'_>) {
+        let json = match payload {
+            HostPayload::Json(json) if json.len() <= MAX_HOST_EVENT_BYTES => json,
+            _ => return self.reject("an event over the wire size limit"),
+        };
         match topic {
             "tab" => self.deliver_tab(json),
             "tab.opened" => self.deliver_offer(json),
@@ -644,33 +784,71 @@ impl DesktopShared {
 
     fn deliver_bridge(&self, json: &str) {
         let Ok(Value::Object(mut event)) = serde_json::from_str::<Value>(json) else {
-            return;
+            return self.reject("a bridge event that isn't a JSON object");
         };
         let Some(name) = event.get("event").and_then(Value::as_str) else {
-            return;
+            return self.reject("a bridge event without a name");
         };
-        if TAB_TOPIC_EVENTS.contains(&name) || MAC_ONLY_EVENTS.contains(&name) {
+        if TAB_TOPIC_EVENTS.contains(&name)
+            || MAC_ONLY_EVENTS.contains(&name)
+            || APP_OWNED_EVENTS.contains(&name)
+        {
             log::debug!("the desktop host sent {name} on the bridge topic, which doesn't carry it");
             return;
+        }
+        let confirmation = name == "confirmCloseWithDownloads";
+        if name == "menuCommand" {
+            let terminate = matches!(
+                event.get("command").and_then(Value::as_str),
+                Some("terminateRequested" | "terminateUnanswered")
+            );
+            let arg_ok = match event.get("arg") {
+                None | Some(Value::Null) => true,
+                Some(Value::String(arg)) if terminate => {
+                    wire_u64(&json!(arg)).is_some_and(|attempt| attempt.to_string() == *arg)
+                }
+                Some(Value::String(_)) => true,
+                Some(_) => false,
+            };
+            if !arg_ok {
+                return self.reject(
+                    "a menu command whose arg isn't text, or a quit attempt that isn't decimal",
+                );
+            }
+        }
+        if PROMPT_EVENTS.contains(&name) && json.len() > MAX_PROMPT_EVENT_BYTES {
+            return self.reject("a prompt over the prompt size limit");
         }
         event.remove("tab");
         event.remove("window");
         for field in DECIMAL_ID_FIELDS {
-            if let Some(Value::String(text)) = event.get(*field) {
-                let Ok(number) = text.parse::<u64>() else {
-                    return;
+            if let Some(value @ (Value::String(_) | Value::Number(_))) = event.get(*field) {
+                let Some(number) = wire_u64(value) else {
+                    return self.reject("a 64-bit id that isn't a decimal u64");
                 };
                 event.insert((*field).into(), json!(number));
             }
         }
+        if confirmation
+            && let Some(request) = event.get("request").and_then(Value::as_u64)
+            && self.bus.open_confirmations() >= PENDING_CONFIRMATION_LIMIT
+            && !self
+                .bus
+                .has_open_prompt(&PromptKey::CloseWithDownloads(request))
         {
+            return self.reject("too many unanswered download confirmations");
+        }
+        let mismatch = {
             let state = self.state.lock();
+            let mut named_tab = None;
             if let Some(key) = event.remove("key") {
                 let Some(&tab) = key.as_str().and_then(|key| state.keys.get(key)) else {
                     return;
                 };
                 event.insert("tab".into(), json!(tab.get()));
+                named_tab = state.tabs.get(&tab);
             }
+            let mut named_window = None;
             if let Some(handle) = event.remove("windowHandle") {
                 let native = handle.as_str().and_then(|text| text.parse::<u64>().ok());
                 let Some(window) = native.and_then(|native| {
@@ -683,7 +861,9 @@ impl DesktopShared {
                     return;
                 };
                 event.insert("window".into(), json!(window.get()));
+                named_window = Some(window);
             }
+            let mut named_profile = None;
             if let Some(profile) = event.remove("profile") {
                 let Some(id) = profile.as_str().and_then(|name| {
                     state
@@ -695,16 +875,29 @@ impl DesktopShared {
                     return;
                 };
                 event.insert("profile".into(), json!(id.get()));
+                named_profile = Some(id);
             }
+            named_tab.is_some_and(|tab| {
+                named_window.is_some_and(|window| {
+                    tab.window != Some(window) && tab.moving_to != Some(window)
+                }) || named_profile.is_some_and(|profile| tab.info.profile != Some(profile))
+            })
+        };
+        if mismatch {
+            return self.reject("a bridge event naming a tab with another window or profile");
         }
-        if let Some(decoded) = decode_bridge_value(&Value::Object(event)) {
-            self.bus.publish(decoded);
+        match decode_bridge_value(&Value::Object(event)) {
+            Some(decoded) => self.bus.publish(decoded),
+            None => self.reject("a bridge event its decoder refused"),
         }
     }
 
     fn deliver_offer(&self, json: &str) {
+        if json.len() > MAX_OFFER_EVENT_BYTES {
+            return self.reject("a tab offer over the offer size limit");
+        }
         let Ok(payload) = serde_json::from_str::<Value>(json) else {
-            return;
+            return self.reject("a tab offer that isn't JSON");
         };
         let text = |field: &str| {
             payload
@@ -716,14 +909,34 @@ impl DesktopShared {
         let flag = |field: &str| payload.get(field).and_then(Value::as_bool).unwrap_or(false);
         let id = text("adopt");
         if id.is_empty() {
-            return;
+            return self.reject("a tab offer without an id");
         }
-        let opener = self.state.lock().keys.get(&text("opener")).copied();
+        let profile = match payload.get("profile") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(profile)) => profile.clone(),
+            Some(_) => return self.reject("a tab offer whose profile isn't a name"),
+        };
+        let opener = {
+            let state = self.state.lock();
+            let Some(profile_id) = state.profile_id(&profile) else {
+                drop(state);
+                return self.reject("a tab offer in a profile the app never loaded");
+            };
+            let opener = state.keys.get(&text("opener")).copied();
+            if opener
+                .and_then(|tab| state.tabs.get(&tab))
+                .is_some_and(|tab| tab.info.profile != Some(profile_id))
+            {
+                drop(state);
+                return self.reject("a tab offer whose opener is in another profile");
+            }
+            opener
+        };
         let offer = TabOffer {
             id,
             url: text("url"),
             foreground: flag("foreground"),
-            profile: text("profile"),
+            profile,
             opener,
             wants_window: flag("window"),
             popup: rect_of(payload.get("popup")),
@@ -734,7 +947,7 @@ impl DesktopShared {
 
     fn deliver_tab(&self, json: &str) {
         let Ok(payload) = serde_json::from_str::<Value>(json) else {
-            return;
+            return self.reject("a tab event that isn't JSON");
         };
         let key = payload
             .get("key")
@@ -981,14 +1194,17 @@ impl DesktopShared {
                 state.forget_tab(tab, &mut events);
                 Settled::Release
             }
+            Ok(answer) if chromium_tab_id(&answer).is_none() => {
+                log::warn!("the desktop host opened {tab} without a tab id: {answer}");
+                state.forget_tab(tab, &mut events);
+                Settled::Failed
+            }
             Ok(answer) => {
                 entry.phase = Phase::Live;
-                if let Some(chrome) = answer.get("tab").and_then(Value::as_i64) {
-                    entry.info.tab_id = chrome.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
-                }
+                entry.info.tab_id = chromium_tab_id(&answer).expect("checked above");
                 let window = entry.window.expect("opening tabs have a window");
                 let key = entry.key.clone();
-                let frame = entry.frame;
+                let frame = entry.pending_frame.take();
                 let request = entry.show_request;
                 let opener = entry.opener;
                 let disposition = entry.disposition.clone();
@@ -1017,6 +1233,14 @@ impl DesktopShared {
         drop(guard);
         self.publish(events);
         settled
+    }
+
+    fn remember_frame(&self, tab: EngineTabId, request: VisibilityRequest, frame: Rect) {
+        if let Some(entry) = self.state.lock().tabs.get_mut(&tab)
+            && entry.show_request == request
+        {
+            entry.frame = Some(frame);
+        }
     }
 
     fn still_wanted(&self, tab: EngineTabId, request: VisibilityRequest) -> bool {
@@ -1063,6 +1287,7 @@ pub struct DesktopEngine<T: DesktopTransport> {
 impl<T: DesktopTransport> Drop for DesktopEngine<T> {
     fn drop(&mut self) {
         let _closed = Finally::new(|| self.shared.bus.close());
+        let _cancelled = Finally::new(|| self.transport.cancel_service_calls());
         let _abandoned = Finally::new(|| self.transport.abandon_host_calls());
         if self.on_owner().is_ok() {
             let _detached = Finally::new(|| self.transport.remove_sink());
@@ -1113,11 +1338,12 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             bus,
             policy: RwLock::new(Arc::new(DefaultPolicy::new())),
             state: Mutex::new(DesktopState::default()),
+            rejected: AtomicU64::new(0),
         });
         let weak: Weak<DesktopShared> = Arc::downgrade(&shared);
-        transport.install_sink(Arc::new(move |topic, json| {
+        transport.install_sink(Arc::new(move |topic, payload| {
             if let Some(shared) = weak.upgrade() {
-                shared.deliver(topic, json);
+                shared.deliver(topic, payload);
             }
         }))?;
         Ok(Self {
@@ -1137,7 +1363,11 @@ impl<T: DesktopTransport> DesktopEngine<T> {
     }
 
     pub fn deliver(&self, topic: &str, json: &str) {
-        self.shared.deliver(topic, json);
+        self.shared.deliver(topic, HostPayload::Json(json));
+    }
+
+    pub fn rejected_host_input(&self) -> u64 {
+        self.shared.rejected.load(Ordering::Relaxed)
     }
 
     pub fn attach_window(&self, native: NativeWindowHandle) -> EngineResult<EngineWindowId> {
@@ -1182,10 +1412,10 @@ impl<T: DesktopTransport> DesktopEngine<T> {
                 .request_visibility(tab, frame.is_some())
                 .expect("checked above");
             let entry = state.tabs.get_mut(&tab).expect("checked above");
-            if frame.is_some() {
-                entry.frame = frame;
-            }
             if let Phase::Opening { close, .. } = entry.phase {
+                if frame.is_some() {
+                    entry.pending_frame = frame;
+                }
                 entry.phase = Phase::Opening {
                     close,
                     show: frame.is_some(),
@@ -1194,7 +1424,13 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             }
             (entry.key.clone(), native, request)
         };
-        self.sync("tab.show", show_args(&key, frame), native)?;
+        let shown = self.sync("tab.show", show_args(&key, frame), native)?;
+        acknowledged("tab.show", &shown)?;
+        if let Some(frame) = frame
+            && let Some(entry) = self.shared.state.lock().tabs.get_mut(&tab)
+        {
+            entry.frame = Some(frame);
+        }
         self.shared.note_shown(tab, request, frame.is_some());
         Ok(())
     }
@@ -1206,7 +1442,9 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         let offered = self.take_offer(offer)?;
         let (tab, key) = {
             let mut state = self.shared.state.lock();
-            let profile = state.profile_named(&offered.profile);
+            let profile = state.profile_id(&offered.profile).ok_or_else(|| {
+                EngineError::bad_argument("that tab offer's profile isn't loaded")
+            })?;
             let (tab, key) = state.open(window, profile, offered.foreground);
             let entry = state.tabs.get_mut(&tab).expect("just opened");
             entry.opener = offered.opener;
@@ -1265,31 +1503,26 @@ impl<T: DesktopTransport> DesktopEngine<T> {
                             "tab.show",
                             &show_args(&show.key, Some(show.frame)),
                             show.native,
-                            Box::new(move |result| match result {
-                                Ok(_) => {
-                                    if let Some(shared) = shown.upgrade() {
-                                        shared.note_shown(tab, show.request, true);
+                            Box::new(move |result| {
+                                match result.and_then(|answer| acknowledged("tab.show", &answer)) {
+                                    Ok(()) => {
+                                        if let Some(shared) = shown.upgrade() {
+                                            shared.remember_frame(tab, show.request, show.frame);
+                                            shared.note_shown(tab, show.request, true);
+                                        }
+                                    }
+                                    Err(error) => {
+                                        log::warn!("desktop host tab.show failed: {error}");
                                     }
                                 }
-                                Err(error) => log::warn!("desktop host tab.show failed: {error}"),
                             }),
                         );
                     }
+                    (Settled::Failed, _) => {
+                        release(&*transport, &key, native, offer.as_deref(), true);
+                    }
                     (Settled::Release, _) => {
-                        transport.host_call(
-                            "tab.close",
-                            &json!({ "key": key }),
-                            native,
-                            Box::new(quietly("tab.close")),
-                        );
-                        if failed && let Some(offer) = offer {
-                            transport.host_call(
-                                "tab.discard",
-                                &json!({ "adopt": offer }),
-                                0,
-                                Box::new(quietly("tab.discard")),
-                            );
-                        }
+                        release(&*transport, &key, native, offer.as_deref(), failed);
                     }
                     _ => {}
                 }
@@ -1339,12 +1572,107 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         Ok((args, native))
     }
 
+    fn answer_open_quit(&self, quit: bool, answered: Option<String>) -> EngineResult<()> {
+        self.on_owner()?;
+        self.require_host("answer a quit")?;
+        let Some(attempt) = self.shared.bus.open_quit_attempt() else {
+            self.shared
+                .reject("an answer to a quit that the engine already ended");
+            return Ok(());
+        };
+        if attempt.is_some() && attempt != answered {
+            self.shared
+                .reject("an answer to a quit attempt that isn't the open one");
+            return Ok(());
+        }
+        let mut args = json!({ "op": "answerTerminate", "quit": quit });
+        if let Some(attempt) = &attempt {
+            args["attempt"] = json!(attempt);
+        }
+        let answer = self.sync("engine.op", args, 0)?;
+        acknowledged("answerTerminate", &answer)?;
+        match answer.get("current") {
+            None | Some(Value::Bool(true)) => {}
+            Some(Value::Bool(false)) => {
+                return Err(EngineError::failed(
+                    "the engine was no longer waiting on that quit",
+                ));
+            }
+            Some(other) => {
+                return Err(EngineError::BadReply(format!(
+                    "answerTerminate's current is {other}, not a flag"
+                )));
+            }
+        }
+        if self.shared.bus.open_quit_attempt() == Some(attempt) {
+            self.shared.bus.settle_prompt(&PromptKey::Terminate);
+        }
+        Ok(())
+    }
+
+    fn resolve_open_confirmation(&self, request: u64, close_anyway: bool) -> EngineResult<()> {
+        self.on_owner()?;
+        self.require_host("answer download confirmations")?;
+        let prompt = PromptKey::CloseWithDownloads(request);
+        if !self.shared.bus.has_open_prompt(&prompt) {
+            self.shared
+                .reject("an answer to a download confirmation that isn't open");
+            return Ok(());
+        }
+        let answer = self.sync(
+            "engine.op",
+            json!({
+                "op": "resolveCloseWithDownloads",
+                "request": request.to_string(),
+                "closeAnyway": close_anyway,
+            }),
+            0,
+        )?;
+        acknowledged("resolveCloseWithDownloads", &answer)?;
+        match answer.get("pending") {
+            None | Some(Value::Bool(true)) => {}
+            Some(Value::Bool(false)) => self
+                .shared
+                .reject("an answer to a download confirmation the engine had already ended"),
+            Some(other) => {
+                return Err(EngineError::BadReply(format!(
+                    "resolveCloseWithDownloads' pending is {other}, not a flag"
+                )));
+            }
+        }
+        self.shared.bus.settle_prompt(&prompt);
+        Ok(())
+    }
+
     fn require_host(&self, what: &'static str) -> EngineResult<()> {
         if self.transport.has_host_calls() {
             Ok(())
         } else {
             Err(EngineError::Unsupported(what))
         }
+    }
+}
+
+fn release<T: DesktopTransport>(
+    transport: &T,
+    key: &str,
+    native: u64,
+    offer: Option<&str>,
+    failed: bool,
+) {
+    transport.host_call(
+        "tab.close",
+        &json!({ "key": key }),
+        native,
+        Box::new(quietly("tab.close")),
+    );
+    if failed && let Some(offer) = offer {
+        transport.host_call(
+            "tab.discard",
+            &json!({ "adopt": offer }),
+            0,
+            Box::new(quietly("tab.discard")),
+        );
     }
 }
 
@@ -1468,9 +1796,18 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
 
     fn global(&self, command: GlobalCommand) -> EngineResult<()> {
         command.validate()?;
-        Err(EngineError::Unsupported(
-            "resolve engine prompts outside the desktop host",
-        ))
+        match command {
+            GlobalCommand::AnswerTerminate { quit, attempt } => {
+                self.answer_open_quit(quit, attempt)
+            }
+            GlobalCommand::ResolveCloseWithDownloads {
+                request,
+                close_anyway,
+            } => self.resolve_open_confirmation(request, close_anyway),
+            _ => Err(EngineError::Unsupported(
+                "resolve engine prompts outside the desktop host",
+            )),
+        }
     }
 
     fn default_profile(&self) -> EngineResult<EngineProfileId> {
@@ -1634,7 +1971,8 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
                     let request = state.request_visibility(tab, true).expect("checked above");
                     (key, native, frame, request)
                 };
-                self.sync("tab.show", show_args(&key, Some(frame)), native)?;
+                let shown = self.sync("tab.show", show_args(&key, Some(frame)), native)?;
+                acknowledged("tab.show", &shown)?;
                 self.shared.note_shown(tab, request, true);
                 Ok(())
             }
@@ -1741,9 +2079,38 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         if from == Some(window) {
             return Ok(Adoption::Adopted);
         }
-        let answer = self.sync("tab.create", json!({ "key": key }), native)?;
-        if answer.get("tab").is_none() {
-            return Ok(Adoption::Refused);
+        if let Some(entry) = self.shared.state.lock().tabs.get_mut(&tab) {
+            entry.moving_to = Some(window);
+        }
+        let moved = self.sync("tab.create", json!({ "key": key }), native);
+        if let Some(entry) = self.shared.state.lock().tabs.get_mut(&tab) {
+            entry.moving_to = None;
+        }
+        let answer = match moved {
+            Ok(answer) => answer,
+            Err(EngineError::BadReply(problem)) => Value::String(problem),
+            Err(error) => return Err(error),
+        };
+        if chromium_tab_id(&answer).is_none() {
+            let home = from
+                .and_then(|from| {
+                    self.shared
+                        .state
+                        .lock()
+                        .windows
+                        .get(&from)
+                        .map(|w| w.native)
+                })
+                .unwrap_or(0);
+            self.transport.host_call(
+                "tab.create",
+                &json!({ "key": key }),
+                home,
+                Box::new(quietly("tab.create")),
+            );
+            return Err(EngineError::BadReply(format!(
+                "moving {tab} answered without a tab id: {answer}"
+            )));
         }
         let mut events = Vec::new();
         {
@@ -1925,7 +2292,8 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
                         }
                         (entry.key.clone(), native, request)
                     };
-                    self.sync("tab.show", show_args(&key, None), native)?;
+                    let hidden = self.sync("tab.show", show_args(&key, None), native)?;
+                    acknowledged("tab.show", &hidden)?;
                     self.shared.note_shown(tab, request, false);
                 }
                 Ok(())
@@ -2012,19 +2380,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
             "tab.call",
             &args,
             native,
-            Box::new(move |result| {
-                responder.send(result.and_then(|answer| {
-                    match answer.get("result") {
-                        Some(Value::String(json)) => serde_json::from_str(json)
-                            .map(Some)
-                            .map_err(|e| EngineError::BadReply(e.to_string())),
-                        Some(Value::Null) | None => Ok(None),
-                        Some(other) => {
-                            Err(EngineError::BadReply(format!("evaluate answered {other}")))
-                        }
-                    }
-                }))
-            }),
+            Box::new(move |result| responder.send(result.and_then(|answer| evaluated(&answer)))),
         );
         reply
     }
@@ -2112,6 +2468,9 @@ mod tests {
         shows: Mutex<Vec<Done>>,
         finish_on_close: Mutex<bool>,
         services: Mutex<Vec<(String, String, String)>>,
+        replies: Mutex<HashMap<String, Value>>,
+        bad_replies: Mutex<Vec<String>>,
+        during: Mutex<Option<(String, Value)>>,
     }
 
     struct FakeTransport(Arc<FakeHost>);
@@ -2154,6 +2513,30 @@ mod tests {
                 .get("method")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            let scripted = self
+                .0
+                .replies
+                .lock()
+                .get(&format!("{verb}:{method}"))
+                .cloned();
+            let during = {
+                let mut during = self.0.during.lock();
+                during
+                    .as_ref()
+                    .is_some_and(|(on, _)| on == verb)
+                    .then(|| during.take())
+                    .flatten()
+            };
+            if let Some((_, event)) = during {
+                let sink = self.0.sink.lock().clone().unwrap();
+                sink("bridge", HostPayload::Json(&event.to_string()));
+            }
+            if self.0.bad_replies.lock().iter().any(|v| v == verb) {
+                return done(Err(EngineError::BadReply("not JSON".into())));
+            }
+            if let Some(reply) = scripted {
+                return done(Ok(reply));
+            }
             done(Ok(match (verb, method) {
                 ("tab.create", _) => json!({ "tab": 77 }),
                 ("tab.call", "navigationEntries") => {
@@ -2203,6 +2586,8 @@ mod tests {
         }
 
         fn abandon_host_calls(&self) {}
+
+        fn cancel_service_calls(&self) {}
     }
 
     fn desktop() -> (
@@ -2223,7 +2608,7 @@ mod tests {
 
     fn send(host: &FakeHost, topic: &str, payload: Value) {
         let sink = host.sink.lock().clone().unwrap();
-        sink(topic, &payload.to_string());
+        sink(topic, HostPayload::Json(&payload.to_string()));
     }
 
     fn open(
@@ -3079,6 +3464,829 @@ mod tests {
         );
     }
 
+    fn script(host: &FakeHost, verb: &str, method: &str, reply: Value) {
+        host.replies
+            .lock()
+            .insert(format!("{verb}:{method}"), reply);
+    }
+
+    #[test]
+    fn opens_answered_without_a_tab_id_are_released_and_never_go_live() {
+        for reply in [
+            json!({}),
+            json!({ "tab": null }),
+            json!({ "tab": "7" }),
+            json!({ "tab": 1u64 << 40 }),
+        ] {
+            let (engine, host, window, profile) = desktop();
+            script(&host, "tab.create", "", reply.clone());
+            let events = engine.subscribe();
+            let tab = open(&engine, window, profile, true);
+            assert_eq!(
+                engine.tab_info(tab),
+                Err(EngineError::UnknownTab(tab)),
+                "{reply} doesn't open a tab"
+            );
+            assert!(
+                !events
+                    .drain()
+                    .iter()
+                    .any(|e| matches!(e, EngineEvent::TabInserted { .. })),
+                "{reply} inserts nothing"
+            );
+            assert_eq!(host.calls.lock().last().unwrap().0, "tab.close");
+        }
+    }
+
+    #[test]
+    fn adopted_offers_answered_without_a_tab_id_let_go_of_the_offer() {
+        let (engine, host, window, _) = desktop();
+        send(
+            &host,
+            "tab.opened",
+            json!({ "adopt": "offered:20", "url": "x", "profile": "" }),
+        );
+        script(&host, "tab.create", "", json!({ "tab": null }));
+        let tab = engine.adopt_offer(window, "offered:20").unwrap();
+        assert_eq!(engine.tab_info(tab), Err(EngineError::UnknownTab(tab)));
+        let calls = host.calls.lock().clone();
+        assert_eq!(calls[calls.len() - 1].0, "tab.discard");
+        assert_eq!(calls[calls.len() - 1].1, json!({ "adopt": "offered:20" }));
+    }
+
+    #[test]
+    fn moves_answered_without_a_tab_id_leave_the_tab_where_it_was() {
+        let (engine, host, window, profile) = desktop();
+        let other = engine
+            .attach_window(NativeWindowHandle(0x6000 as *mut c_void))
+            .unwrap();
+        let tab = open(&engine, window, profile, true);
+        let events = engine.subscribe();
+        for reply in [json!({}), json!({ "tab": null })] {
+            script(&host, "tab.create", "", reply.clone());
+            assert!(
+                matches!(engine.adopt_tab(other, tab), Err(EngineError::BadReply(_))),
+                "{reply} is not a move"
+            );
+            assert_eq!(engine.tabs_for_profile(window, profile).unwrap(), vec![tab]);
+            assert!(engine.tabs_for_profile(other, profile).unwrap().is_empty());
+            assert!(events.drain().is_empty(), "{reply} changes nothing");
+            let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
+            assert_eq!(
+                (verb.as_str(), native),
+                ("tab.create", 0x5000),
+                "the host is asked to put the tab back where the app still has it"
+            );
+            assert_eq!(args, json!({ "key": key_of(&engine, tab) }));
+        }
+    }
+
+    #[test]
+    fn a_show_the_host_did_not_acknowledge_is_not_noted() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let events = engine.subscribe();
+        script(&host, "tab.show", "", json!({}));
+        assert!(matches!(
+            engine.show_tab(tab, Some(Rect::new(0.0, 0.0, 10.0, 10.0))),
+            Err(EngineError::BadReply(_))
+        ));
+        assert!(
+            events.drain().is_empty(),
+            "an unacknowledged show activates nothing"
+        );
+    }
+
+    #[test]
+    fn evaluate_reads_its_json_text_once_in_both_reply_forms() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let cases = [
+            (json!({ "result": "42" }), Ok(Some(json!(42)))),
+            (
+                json!({ "result": "\"{\\\"n\\\":2}\"" }),
+                Ok(Some(json!("{\"n\":2}"))),
+            ),
+            (json!({ "result": null }), Ok(None)),
+            (json!({ "json": "[1,2]" }), Ok(Some(json!([1, 2])))),
+            (json!({ "json": null }), Ok(None)),
+        ];
+        for (reply, expected) in cases {
+            script(&host, "tab.call", "evaluate", reply.clone());
+            assert_eq!(block_on(engine.evaluate_js(tab, "x")), expected, "{reply}");
+        }
+        for reply in [
+            json!({ "result": 42 }),
+            json!({ "result": "not json" }),
+            json!({ "json": true }),
+        ] {
+            script(&host, "tab.call", "evaluate", reply.clone());
+            assert!(
+                matches!(
+                    block_on(engine.evaluate_js(tab, "x")),
+                    Err(EngineError::BadReply(_))
+                ),
+                "{reply} is refused"
+            );
+        }
+    }
+
+    #[test]
+    fn bridge_events_naming_a_tab_with_another_window_or_profile_are_dropped() {
+        let (engine, host, window, profile) = desktop();
+        let other = engine
+            .attach_window(NativeWindowHandle(0x6000 as *mut c_void))
+            .unwrap();
+        let work = block_on(engine.load_profile("Work")).unwrap();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        let events = engine.subscribe();
+        let before = engine.rejected_host_input();
+        for mismatched in [
+            json!({ "event": "devToolsChanged", "key": key, "windowHandle": "24576", "open": true }),
+            json!({ "event": "passwordPrompt", "key": key, "windowHandle": "24576", "prompt": {} }),
+            json!({ "event": "autofillPrompt", "key": key, "windowHandle": "24576", "prompt": {} }),
+            json!({ "event": "extensionInstallPrompt", "key": key, "profile": "Work", "prompt": {} }),
+        ] {
+            send(&host, "bridge", mismatched.clone());
+            assert!(events.drain().is_empty(), "{mismatched} is dropped");
+        }
+        assert_eq!(engine.rejected_host_input() - before, 4);
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "devToolsChanged", "key": key, "windowHandle": "20480", "open": true }),
+        );
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "extensionInstallPrompt", "key": key, "profile": "", "prompt": {} }),
+        );
+        let drained = events.drain();
+        assert_eq!(
+            drained[0],
+            EngineEvent::DevToolsChanged {
+                window,
+                tab,
+                open: true
+            }
+        );
+        assert!(matches!(
+            &drained[1],
+            EngineEvent::ExtensionInstallPrompt { profile: Some(p), tab: Some(t), .. } if *p == profile && *t == tab
+        ));
+        let _ = (other, work);
+    }
+
+    #[test]
+    fn offers_in_an_unloaded_profile_or_from_another_profiles_opener_are_dropped() {
+        let (engine, host, window, profile) = desktop();
+        let opener = open(&engine, window, profile, true);
+        block_on(engine.load_profile("Work")).unwrap();
+        let events = engine.subscribe();
+        let profiles = engine.shared.state.lock().profiles.len();
+        for offer in [
+            json!({ "adopt": "offered:29", "url": "x", "profile": 0 }),
+            json!({ "adopt": "offered:30", "url": "x", "profile": "Ghost" }),
+            json!({ "adopt": "offered:31", "url": "x", "profile": "Work", "opener": key_of(&engine, opener) }),
+        ] {
+            send(&host, "tab.opened", offer.clone());
+            assert!(events.drain().is_empty(), "{offer} is dropped");
+        }
+        assert_eq!(engine.rejected_host_input(), 3);
+        assert_eq!(engine.shared.state.lock().profiles.len(), profiles);
+        send(
+            &host,
+            "tab.opened",
+            json!({ "adopt": "offered:32", "url": "x", "profile": "Work" }),
+        );
+        assert!(matches!(
+            events.drain().as_slice(),
+            [EngineEvent::TabOffered { offer }] if offer.profile == "Work"
+        ));
+    }
+
+    #[test]
+    fn download_confirmations_past_the_pending_limit_are_dropped_and_counted() {
+        let (engine, host, window, _) = desktop();
+        let events = engine.subscribe();
+        for request in 0..PENDING_CONFIRMATION_LIMIT as u64 + 3 {
+            send(
+                &host,
+                "bridge",
+                json!({ "event": "confirmCloseWithDownloads", "windowHandle": "20480", "count": 1, "request": request.to_string() }),
+            );
+        }
+        assert_eq!(events.drain().len(), PENDING_CONFIRMATION_LIMIT);
+        assert_eq!(
+            engine.events().open_prompts().len(),
+            PENDING_CONFIRMATION_LIMIT
+        );
+        assert_eq!(engine.rejected_host_input(), 3);
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "confirmCloseWithDownloads", "windowHandle": "20480", "count": 2, "request": "0" }),
+        );
+        assert_eq!(
+            events.drain(),
+            vec![EngineEvent::ConfirmCloseWithDownloads {
+                window,
+                count: 2,
+                request: 0
+            }],
+            "an update to a confirmation already open still arrives"
+        );
+    }
+
+    #[test]
+    fn answering_a_download_confirmation_frees_its_slot() {
+        let (engine, host, window, _) = desktop();
+        let events = engine.subscribe();
+        let confirm = |request: u64| {
+            send(
+                &host,
+                "bridge",
+                json!({ "event": "confirmCloseWithDownloads", "windowHandle": "20480", "count": 1, "request": request.to_string() }),
+            );
+        };
+        for request in 0..PENDING_CONFIRMATION_LIMIT as u64 {
+            confirm(request + (1 << 40));
+        }
+        events.drain();
+        engine.resolve_close_with_downloads(1 << 40, true).unwrap();
+        let (verb, args, _) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(verb, "engine.op");
+        assert_eq!(
+            args,
+            json!({ "op": "resolveCloseWithDownloads", "request": "1099511627776", "closeAnyway": true })
+        );
+        confirm(7);
+        assert_eq!(
+            events.drain(),
+            vec![EngineEvent::ConfirmCloseWithDownloads {
+                window,
+                count: 1,
+                request: 7
+            }],
+            "the answered confirmation's slot takes the next one"
+        );
+        let calls = host.calls.lock().len();
+        engine.resolve_close_with_downloads(1 << 40, false).unwrap();
+        assert_eq!(
+            host.calls.lock().len(),
+            calls,
+            "an answered confirmation isn't answered twice"
+        );
+        assert_eq!(engine.rejected_host_input(), 1);
+    }
+
+    #[test]
+    fn answers_the_host_refuses_leave_their_prompt_open() {
+        let (engine, host, _, _) = desktop();
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "menuCommand", "command": "terminateRequested", "arg": "3" }),
+        );
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "confirmCloseWithDownloads", "windowHandle": "20480", "count": 1, "request": "5" }),
+        );
+        for refusal in [
+            json!({ "error": "busy" }),
+            json!({}),
+            json!({ "ok": true, "current": "false", "pending": "no" }),
+        ] {
+            script(&host, "engine.op", "", refusal.clone());
+            assert!(
+                engine.answer_terminate_attempt(true, Some("3")).is_err(),
+                "{refusal}"
+            );
+            assert!(
+                engine.resolve_close_with_downloads(5, true).is_err(),
+                "{refusal}"
+            );
+            assert_eq!(
+                engine.open_prompts().len(),
+                2,
+                "{refusal} keeps both prompts open"
+            );
+        }
+        host.replies.lock().clear();
+        engine.answer_terminate_attempt(true, Some("3")).unwrap();
+        engine.resolve_close_with_downloads(5, true).unwrap();
+        assert!(engine.open_prompts().is_empty());
+    }
+
+    #[test]
+    fn a_reply_never_settles_a_newer_quit_the_host_asked_meanwhile() {
+        let (engine, host, _, _) = desktop();
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "menuCommand", "command": "terminateRequested", "arg": "3" }),
+        );
+        *host.during.lock() = Some((
+            "engine.op".into(),
+            json!({ "event": "menuCommand", "command": "terminateRequested", "arg": "4" }),
+        ));
+        engine.answer_terminate_attempt(false, Some("3")).unwrap();
+        assert_eq!(
+            engine.events().open_quit_attempt(),
+            Some(Some("4".into())),
+            "the quit asked during the reply stays open"
+        );
+        script(
+            &host,
+            "engine.op",
+            "",
+            json!({ "ok": true, "current": false }),
+        );
+        assert!(engine.answer_terminate_attempt(true, Some("4")).is_err());
+        assert_eq!(
+            engine.events().open_quit_attempt(),
+            Some(Some("4".into())),
+            "an answer the engine didn't take keeps the quit open"
+        );
+    }
+
+    #[test]
+    fn only_a_frame_the_host_accepted_is_reused() {
+        let (engine, host, window, profile) = desktop();
+        *host.defer.lock() = true;
+        let tab = open(&engine, window, profile, true);
+        engine
+            .show_tab(tab, Some(Rect::new(1.0, 2.0, 3.0, 4.0)))
+            .unwrap();
+        let opened = host.deferred.lock().pop().unwrap();
+        *host.defer.lock() = false;
+        *host.defer_show.lock() = true;
+        opened(Ok(json!({ "tab": 6 })));
+        *host.defer_show.lock() = false;
+        host.refuse.lock().push("tab.show".into());
+        assert!(
+            engine
+                .show_tab(tab, Some(Rect::new(7.0, 7.0, 7.0, 7.0)))
+                .is_err()
+        );
+        let deferred = host.shows.lock().remove(0);
+        deferred(Err(EngineError::Service {
+            service: "tab.show".into(),
+            message: "no page window for the tab".into(),
+        }));
+        host.refuse.lock().clear();
+        assert!(
+            matches!(
+                engine.activate_tab(window, tab),
+                Err(EngineError::BadArgument(_))
+            ),
+            "two refused shows leave nothing to reuse"
+        );
+        let accepted = open(&engine, window, profile, true);
+        *host.defer.lock() = true;
+        let later = open(&engine, window, profile, true);
+        let frame = Rect::new(2.0, 2.0, 2.0, 2.0);
+        engine.show_tab(later, Some(frame)).unwrap();
+        let landed = host.deferred.lock().pop().unwrap();
+        *host.defer.lock() = false;
+        landed(Ok(json!({ "tab": 8 })));
+        engine
+            .show_tab(accepted, Some(Rect::new(9.0, 9.0, 9.0, 9.0)))
+            .unwrap();
+        engine.activate_tab(window, later).unwrap();
+        let (_, args, _) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(
+            args,
+            show_args(&key_of(&engine, later), Some(frame)),
+            "an accepted deferred frame is reused"
+        );
+    }
+
+    #[test]
+    fn a_refused_deferred_show_forgets_its_frame_even_after_the_tab_hid() {
+        let (engine, host, window, profile) = desktop();
+        *host.defer.lock() = true;
+        let tab = open(&engine, window, profile, true);
+        engine
+            .show_tab(tab, Some(Rect::new(1.0, 2.0, 3.0, 4.0)))
+            .unwrap();
+        let opened = host.deferred.lock().pop().unwrap();
+        *host.defer.lock() = false;
+        *host.defer_show.lock() = true;
+        opened(Ok(json!({ "tab": 6 })));
+        *host.defer_show.lock() = false;
+        engine.note_shown(tab, false).unwrap();
+        let refused = host.shows.lock().remove(0);
+        refused(Err(EngineError::Service {
+            service: "tab.show".into(),
+            message: "no page window for the tab".into(),
+        }));
+        assert!(matches!(
+            engine.activate_tab(window, tab),
+            Err(EngineError::BadArgument(_))
+        ));
+    }
+
+    #[test]
+    fn a_refused_deferred_show_forgets_its_frame_even_after_another_tab_shows() {
+        let (engine, host, window, profile) = desktop();
+        *host.defer.lock() = true;
+        let tab = open(&engine, window, profile, true);
+        engine
+            .show_tab(tab, Some(Rect::new(1.0, 2.0, 3.0, 4.0)))
+            .unwrap();
+        let opened = host.deferred.lock().pop().unwrap();
+        *host.defer.lock() = false;
+        let other = open(&engine, window, profile, true);
+        *host.defer_show.lock() = true;
+        opened(Ok(json!({ "tab": 6 })));
+        let _ = engine.show_tab(other, Some(Rect::new(5.0, 5.0, 5.0, 5.0)));
+        *host.defer_show.lock() = false;
+        let refused = host.shows.lock().remove(0);
+        refused(Err(EngineError::Service {
+            service: "tab.show".into(),
+            message: "no page window for the tab".into(),
+        }));
+        assert!(
+            matches!(
+                engine.activate_tab(window, tab),
+                Err(EngineError::BadArgument(_))
+            ),
+            "another tab's show doesn't keep the refused frame alive"
+        );
+    }
+
+    #[test]
+    fn offers_over_the_offer_size_limit_are_dropped() {
+        let (engine, host, _, _) = desktop();
+        let events = engine.subscribe();
+        send(
+            &host,
+            "tab.opened",
+            json!({ "adopt": "offered:40", "url": "x".repeat(MAX_OFFER_EVENT_BYTES), "profile": "" }),
+        );
+        assert!(events.drain().is_empty());
+        assert_eq!(engine.rejected_host_input(), 1);
+    }
+
+    #[test]
+    fn a_move_whose_reply_does_not_decode_is_put_back() {
+        let (engine, host, window, profile) = desktop();
+        let other = engine
+            .attach_window(NativeWindowHandle(0x6000 as *mut c_void))
+            .unwrap();
+        let tab = open(&engine, window, profile, true);
+        host.bad_replies.lock().push("tab.create".into());
+        assert!(matches!(
+            engine.adopt_tab(other, tab),
+            Err(EngineError::BadReply(_))
+        ));
+        host.bad_replies.lock().clear();
+        let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!((verb.as_str(), native), ("tab.create", 0x5000));
+        assert_eq!(args, json!({ "key": key_of(&engine, tab) }));
+        assert_eq!(engine.tabs_for_profile(window, profile).unwrap(), vec![tab]);
+    }
+
+    #[test]
+    fn events_for_the_destination_during_a_move_arrive() {
+        let (engine, host, window, profile) = desktop();
+        let other = engine
+            .attach_window(NativeWindowHandle(0x6000 as *mut c_void))
+            .unwrap();
+        let tab = open(&engine, window, profile, true);
+        let events = engine.subscribe();
+        *host.during.lock() = Some((
+            "tab.create".into(),
+            json!({ "event": "devToolsChanged", "key": key_of(&engine, tab), "windowHandle": "24576", "open": true }),
+        ));
+        engine.adopt_tab(other, tab).unwrap();
+        assert_eq!(
+            events.drain()[0],
+            EngineEvent::DevToolsChanged {
+                window: other,
+                tab,
+                open: true
+            }
+        );
+        assert_eq!(engine.rejected_host_input(), 0);
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "devToolsChanged", "key": key_of(&engine, tab), "windowHandle": "20480", "open": true }),
+        );
+        assert!(
+            events.drain().is_empty(),
+            "after the move the old window no longer owns it"
+        );
+    }
+
+    #[test]
+    fn a_refused_deferred_show_forgets_its_frame() {
+        let (engine, host, window, profile) = desktop();
+        *host.defer.lock() = true;
+        let tab = open(&engine, window, profile, true);
+        engine
+            .show_tab(tab, Some(Rect::new(1.0, 2.0, 3.0, 4.0)))
+            .unwrap();
+        host.refuse.lock().push("tab.show".into());
+        let done = host.deferred.lock().pop().unwrap();
+        done(Ok(json!({ "tab": 6 })));
+        host.refuse.lock().clear();
+        assert!(
+            matches!(
+                engine.activate_tab(window, tab),
+                Err(EngineError::BadArgument(_))
+            ),
+            "a frame the host refused isn't reused"
+        );
+    }
+
+    #[test]
+    fn menu_commands_with_a_malformed_arg_are_dropped() {
+        let (engine, host, _, _) = desktop();
+        let events = engine.subscribe();
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "menuCommand", "command": "terminateRequested", "arg": "9" }),
+        );
+        events.drain();
+        for arg in [
+            json!(9),
+            json!(""),
+            json!("nine"),
+            json!("009"),
+            json!({ "attempt": "9" }),
+        ] {
+            send(
+                &host,
+                "bridge",
+                json!({ "event": "menuCommand", "command": "terminateUnanswered", "arg": arg }),
+            );
+            assert!(events.drain().is_empty(), "{arg} is dropped");
+        }
+        assert_eq!(
+            engine.open_prompts().len(),
+            1,
+            "a malformed notice never ends the open quit"
+        );
+        assert_eq!(engine.rejected_host_input(), 5);
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "menuCommand", "command": "newTab", "arg": "anything" }),
+        );
+        assert_eq!(events.drain().len(), 1);
+    }
+
+    #[test]
+    fn prompts_over_the_prompt_size_limit_are_dropped() {
+        let (engine, host, _, _) = desktop();
+        let events = engine.subscribe();
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "permissionRequest", "request": { "id": "p", "note": "x".repeat(MAX_PROMPT_EVENT_BYTES) } }),
+        );
+        assert!(events.drain().is_empty());
+        assert!(engine.open_prompts().is_empty());
+        assert_eq!(engine.rejected_host_input(), 1);
+    }
+
+    #[test]
+    fn a_rejected_show_keeps_the_last_acknowledged_frame() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let placed = Rect::new(1.0, 2.0, 300.0, 200.0);
+        engine.show_tab(tab, Some(placed)).unwrap();
+        script(&host, "tab.show", "", json!({}));
+        assert!(
+            engine
+                .show_tab(tab, Some(Rect::new(9.0, 9.0, 50.0, 50.0)))
+                .is_err()
+        );
+        host.replies.lock().clear();
+        engine.note_shown(tab, false).unwrap();
+        engine.activate_tab(window, tab).unwrap();
+        let (_, args, _) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(
+            args,
+            show_args(&key_of(&engine, tab), Some(placed)),
+            "activating reuses the frame the host accepted"
+        );
+    }
+
+    #[test]
+    fn events_over_the_wire_limit_are_rejected_without_being_parsed() {
+        let (engine, host, _, _) = desktop();
+        let events = engine.subscribe();
+        let sink = host.sink.lock().clone().unwrap();
+        sink("bridge", HostPayload::TooLarge);
+        let huge = format!(
+            "{{\"event\":\"menuCommand\",\"command\":\"{}\"}}",
+            "x".repeat(MAX_HOST_EVENT_BYTES)
+        );
+        engine.deliver("bridge", &huge);
+        assert!(events.drain().is_empty());
+        assert_eq!(engine.rejected_host_input(), 2);
+        let mut bounded = vec![b'y'; 16];
+        bounded.push(0);
+        assert!(matches!(
+            text_within(bounded.as_ptr().cast(), 16),
+            Bounded::Text(text) if text.len() == 16
+        ));
+        assert!(matches!(
+            text_within(bounded.as_ptr().cast(), 15),
+            Bounded::TooLong
+        ));
+        assert!(matches!(
+            text_within(std::ptr::null(), 15),
+            Bounded::Missing
+        ));
+    }
+
+    #[test]
+    fn nested_64_bit_prompt_ids_read_as_numbers_or_decimal_strings() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        let events = engine.subscribe();
+        for id in [json!("4294967297"), json!(4_294_967_297_i64)] {
+            send(
+                &host,
+                "bridge",
+                json!({ "event": "autofillPrompt", "key": key, "windowHandle": "20480", "prompt": { "id": id, "title": "Save card?" } }),
+            );
+            match events.drain().as_slice() {
+                [EngineEvent::AutofillPrompt { prompt, .. }] => {
+                    assert_eq!(prompt.id, 4_294_967_297, "{id}");
+                    assert_eq!(prompt.title, "Save card?");
+                }
+                other => panic!("{id}: {other:?}"),
+            }
+        }
+        let before = engine.rejected_host_input();
+        for malformed in [
+            json!({ "id": "4294967297x" }),
+            json!({ "id": "" }),
+            json!({ "id": 1.5 }),
+            json!({ "title": 7 }),
+            json!("not a prompt"),
+        ] {
+            send(
+                &host,
+                "bridge",
+                json!({ "event": "autofillPrompt", "key": key, "windowHandle": "20480", "prompt": malformed }),
+            );
+            assert!(
+                events.drain().is_empty(),
+                "{malformed} is dropped, not defaulted"
+            );
+        }
+        assert_eq!(engine.rejected_host_input() - before, 5);
+    }
+
+    #[test]
+    fn started_comes_only_from_the_app_on_desktop() {
+        let (engine, host, _, _) = desktop();
+        let events = engine.subscribe();
+        send(&host, "bridge", json!({ "event": "started" }));
+        assert!(events.drain().is_empty());
+    }
+
+    #[test]
+    fn a_quit_answer_names_its_attempt_and_one_for_an_ended_quit_goes_nowhere() {
+        let (engine, host, _, _) = desktop();
+        let asked = |attempt: &str| {
+            send(
+                &host,
+                "bridge",
+                json!({ "event": "menuCommand", "command": "terminateRequested", "arg": attempt }),
+            );
+        };
+        asked("7");
+        engine.answer_terminate_attempt(false, Some("7")).unwrap();
+        let (verb, args, _) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(verb, "engine.op");
+        assert_eq!(
+            args,
+            json!({ "op": "answerTerminate", "quit": false, "attempt": "7" })
+        );
+        assert!(engine.open_prompts().is_empty());
+        let calls = host.calls.lock().len();
+        engine.answer_terminate_attempt(true, Some("7")).unwrap();
+        assert_eq!(host.calls.lock().len(), calls, "a late answer isn't sent");
+        asked("8");
+        engine.answer_terminate_attempt(true, Some("7")).unwrap();
+        engine.answer_terminate(true).unwrap();
+        assert_eq!(
+            host.calls.lock().len(),
+            calls,
+            "an answer to an older attempt, or to no attempt, never answers the newer quit"
+        );
+        assert_eq!(engine.open_prompts().len(), 1, "the newer quit stays open");
+        assert_eq!(engine.rejected_host_input(), 3);
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "menuCommand", "command": "terminateUnanswered", "arg": "8" }),
+        );
+        assert!(
+            engine.open_prompts().is_empty(),
+            "an unanswered quit is over"
+        );
+        engine.answer_terminate_attempt(true, Some("8")).unwrap();
+        assert_eq!(host.calls.lock().len(), calls);
+        send(
+            &host,
+            "bridge",
+            json!({ "event": "menuCommand", "command": "terminateRequested" }),
+        );
+        engine.answer_terminate(true).unwrap();
+        assert_eq!(
+            host.calls.lock().last().unwrap().1,
+            json!({ "op": "answerTerminate", "quit": true }),
+            "an engine that names no attempt takes an answer without one"
+        );
+    }
+
+    static HELD_SERVICES: LazyLock<Mutex<Vec<(usize, AcEngineReply)>>> =
+        LazyLock::new(|| Mutex::new(Vec::new()));
+
+    unsafe extern "C" fn held_engine(
+        _: *const c_char,
+        _: *const c_char,
+        _: *const c_char,
+        reply: AcEngineReply,
+        context: *mut c_void,
+    ) {
+        HELD_SERVICES.lock().push((context as usize, reply));
+    }
+
+    fn late_reply((context, reply): (usize, AcEngineReply)) {
+        let answer = CString::new("{\"late\":true}").unwrap();
+        unsafe { reply(context as *mut c_void, answer.as_ptr()) };
+    }
+
+    #[test]
+    fn teardown_cancels_the_transports_service_waiters_and_ignores_late_replies() {
+        let _attached = ATTACHING.lock();
+        let table = Box::leak(Box::new(ArdiaEngineApi {
+            version: ARDIA_ENGINE_API_VERSION,
+            size: std::mem::size_of::<ArdiaEngineApi>() as u32,
+            set_event_sink: Some(held_sink),
+            host_call: Some(held_host),
+            engine_call: Some(held_engine),
+            ..ArdiaEngineApi::EMPTY
+        }));
+        let transport = unsafe { ApiTransport::new(table, EngineBackend::Linux) }.unwrap();
+        let engine = DesktopEngine::new(transport).unwrap();
+        let owner = engine.transport.instance;
+        let mut plain = engine.call_service("ac_slow", "", "{}");
+        let mut secret = engine.call_service_secret(
+            "ac_passwords_reveal",
+            "",
+            zeroize::Zeroizing::new("{}".into()),
+        );
+        let held: Vec<_> = HELD_SERVICES.lock().drain(..).collect();
+        assert_eq!(held.len(), 2);
+        assert_eq!(abi::pending_service_calls(owner), 2);
+        drop(engine);
+        assert_eq!(abi::pending_service_calls(owner), 0);
+        assert_eq!(plain.try_take(), Some(Err(EngineError::Cancelled)));
+        assert!(matches!(
+            secret.try_take(),
+            Some(Err(EngineError::Cancelled))
+        ));
+        for reply in held {
+            late_reply(reply);
+        }
+        assert_eq!(
+            abi::pending_service_calls(owner),
+            0,
+            "a late reply completes nothing"
+        );
+    }
+
+    #[test]
+    fn a_services_only_transport_cancels_its_waiters_when_dropped() {
+        let _attached = ATTACHING.lock();
+        let transport =
+            unsafe { ServiceTransport::new(held_engine, held_sink, EngineBackend::Linux) };
+        let owner = transport.instance;
+        let engine = DesktopEngine::new(transport).unwrap();
+        let mut reply = engine.call_service("ac_slow", "", "{}");
+        let held = HELD_SERVICES.lock().pop().unwrap();
+        assert_eq!(abi::pending_service_calls(owner), 1);
+        drop(engine);
+        assert_eq!(reply.try_take(), Some(Err(EngineError::Cancelled)));
+        late_reply(held);
+        assert_eq!(abi::pending_service_calls(owner), 0);
+    }
+
     static TABLE_CALLS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
     static ATTACHING: Mutex<()> = Mutex::new(());
     static HELD_CALLS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -3106,12 +4314,14 @@ mod tests {
         unsafe { reply(context, answer.as_ptr()) };
     }
 
+    #[cfg(unix)]
     const LEGACY_ENGINE: &str = r#"
 #include <stdlib.h>
 void ac_engine_set_event_sink(void *sink, void *context) { abort(); }
 void ac_engine_call(const char *name, const char *profile, const char *args, void *reply, void *context) { abort(); }
 "#;
 
+    #[cfg(unix)]
     fn legacy_only_library() -> &'static EngineLibrary {
         let dir = std::env::temp_dir().join(format!("ardia-legacy-engine-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
