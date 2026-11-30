@@ -876,6 +876,7 @@ pub fn install(
     crate::screen_lock::install(&coordinator);
     crate::link_activation::install(&coordinator);
     crate::little_handoff::install(&coordinator);
+    crate::updater::start_for(&coordinator);
     {
         let coordinator = coordinator.clone();
         cx.on_action(move |action: &MenuCommand, cx| {
