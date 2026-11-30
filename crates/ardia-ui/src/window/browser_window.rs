@@ -3097,6 +3097,7 @@ impl BrowserWindowView {
         chrome: &Chrome,
         page: Rect,
         natives: &HashMap<TabId, (Option<NativeView>, Option<NativeView>)>,
+        sliding_width: Option<f32>,
     ) -> AnyElement {
         let Some(active) = chrome.active else {
             return div().into_any_element();
@@ -3222,7 +3223,23 @@ impl BrowserWindowView {
                         )
                     },
                 )
-                .child(slot(active, page))
+                .child(
+                    match sliding_width.filter(|_| shows_native_page(natives, &active.id)) {
+                        Some(width) => div()
+                            .absolute()
+                            .top_0()
+                            .left(px((page.w - width) / 2.0))
+                            .w(px(width))
+                            .h(px(page.h))
+                            .child(slot(active, Rect::new(0.0, 0.0, width, page.h)))
+                            .into_any_element(),
+                        None => slot(active, page),
+                    },
+                )
+                .when(
+                    sliding_width.is_some() && shows_native_page(natives, &active.id),
+                    |this| this.overflow_hidden(),
+                )
                 .child(crate::content::split_view::page_drop_targets(
                     chrome,
                     vec![(active.id.clone(), Rect::new(0.0, 0.0, page.w, page.h))],
@@ -3578,6 +3595,13 @@ impl BrowserWindowView {
         let p = self.look.p;
         let card = layout.card;
         let page = layout.page();
+        let sliding_width = self
+            .dock
+            .running(now)
+            .then(|| {
+                crate::window::layout::sliding_page_width(&layout, self.dock.value(now), page.w)
+            })
+            .flatten();
         let sidebar_toggle = layout.layout != EffectiveLayout::TopStrip && self.has_sidebar();
         let peek_tab = state
             .shown_peek(self.window_id.as_str())
@@ -3771,7 +3795,7 @@ impl BrowserWindowView {
                 Arc::clone(&self.host),
                 self.window_id.clone(),
                 self.swipe_panes(page),
-                self.page_content(&chrome, page, &natives),
+                self.page_content(&chrome, page, &natives, sliding_width),
             ))
             .children(
                 frozen_bridge.map(|picture| {
@@ -4144,4 +4168,11 @@ pub(crate) fn drop_tab_actions(
     if before.as_ref() != Some(&tab) {
         move_to_before(dispatch);
     }
+}
+
+fn shows_native_page(
+    natives: &HashMap<TabId, (Option<NativeView>, Option<NativeView>)>,
+    tab: &TabId,
+) -> bool {
+    natives.get(tab).is_some_and(|(page, _)| page.is_some())
 }

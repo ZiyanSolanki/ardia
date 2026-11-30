@@ -256,6 +256,16 @@ fn docked_layout(input: LayoutInput) -> ChromeLayout {
     }
 }
 
+pub fn sliding_page_width(layout: &ChromeLayout, dock: f32, page_width: f32) -> Option<f32> {
+    if layout.layout == EffectiveLayout::TopStrip {
+        return None;
+    }
+    let travel =
+        (layout.frame.docked_card_left(layout.sidebar_width) - layout.frame.inset).max(0.0);
+    let widest = page_width + ease(dock) * travel;
+    (widest > page_width + 0.5).then_some(widest)
+}
+
 pub fn little_ardia_layout(width: f32, height: f32, inset: f32) -> (Rect, [f32; 2]) {
     let bar = ardia_theme::layout::LITTLE_ARDIA_BAR_HEIGHT;
     (
@@ -289,6 +299,36 @@ mod tests {
             has_sidebar: true,
             field_hidden: false,
         }
+    }
+
+    #[test]
+    fn a_sliding_page_keeps_the_width_it_has_with_the_sidebar_hidden() {
+        for layout in [EffectiveLayout::Sidebar, EffectiveLayout::ArcSidebar] {
+            for trailing in [false, true] {
+                let at = |dock: f32| {
+                    chrome_layout(LayoutInput {
+                        dock,
+                        trailing,
+                        ..input(layout, 9.0)
+                    })
+                };
+                let hidden = at(0.0).page().w;
+                for step in 1..=10 {
+                    let dock = step as f32 / 10.0;
+                    let sliding = at(dock);
+                    let widest = sliding_page_width(&sliding, dock, sliding.page().w)
+                        .expect("a page narrowed by the sidebar keeps its hidden width");
+                    assert!(
+                        (widest - hidden).abs() < 0.01,
+                        "{layout:?} {trailing} {dock}"
+                    );
+                }
+                let rest = at(0.0);
+                assert_eq!(sliding_page_width(&rest, 0.0, rest.page().w), None);
+            }
+        }
+        let strip = chrome_layout(input(EffectiveLayout::TopStrip, 9.0));
+        assert_eq!(sliding_page_width(&strip, 0.5, strip.page().w), None);
     }
 
     #[test]
