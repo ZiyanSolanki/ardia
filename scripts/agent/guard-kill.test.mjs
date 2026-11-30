@@ -22,6 +22,11 @@ const blocked = [
   "ps -Ao pid,command | grep gpui | awk '{print $1}' | while read p; do kill $p; done",
   "kill -9 $(lsof -t -i :9611)",
   "lsof -t -i :9611 > /tmp/p; kill $(cat /tmp/p)",
+  "kill $(lsof -ti :9611)",
+  "lsof -nPti :9611 | xargs kill",
+  "pids=$(pgrep -f bb-push); command kill $pids",
+  "pids=$(pgrep -f bb-push); env kill $pids",
+  "pids=\"$(pgrep -f bb-push)\"; kill $pids",
 ];
 
 const allowed = [
@@ -34,6 +39,10 @@ const allowed = [
   "lsof -t -i :9611",
   "echo 'kill $(pgrep x)'",
   "git log --grep=kill",
+  "rg pgrep scripts/agent/guard-kill; kill 4242",
+  "printf '%s\\n' pgrep; kill 4242",
+  "lsof -ti :9611",
+  "echo \"pids are $(echo 4242)\"; kill 4242",
 ];
 
 for (const command of blocked) {

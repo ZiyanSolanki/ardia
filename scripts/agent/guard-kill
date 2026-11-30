@@ -14,16 +14,35 @@ try:
 except Exception:
     sys.exit(0)
 
-QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
-START = r"(?:^|[;&|(`\n]|\$\(|\b(?:sudo|exec|xargs|timeout\s+\S+|nohup|env(?:\s+\S+=\S+)*)\s+)\s*"
+SINGLE_QUOTED = re.compile(r"'[^']*'")
+DOUBLE_QUOTED = re.compile(r"\"((?:[^\"\\]|\\.)*)\"")
+SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+PREFIX = r"(?:sudo|exec|xargs(?:\s+-\S+)*|timeout\s+\S+|nohup|command|builtin|env(?:\s+-\S+)*(?:\s+\S+=\S+)*|do|then|else)"
+START = r"(?:^|[;&|(`\n{]|\$\(|\b" + PREFIX + r"\s+)\s*"
 PKILL = re.compile(START + r"(?:/usr/bin/)?pkill\b((?:\s+[^;&|\n)]*)?)")
 KILLALL = re.compile(START + r"(?:/usr/bin/)?killall\b")
-PGREP_TO_KILL = re.compile(r"\bpgrep\b[^;&\n]*\|\s*(?:xargs\s+(?:-\S+\s+)*)?kill\b")
+PGREP = START + r"(?:/usr/bin/)?pgrep\b"
+PGREP_TO_KILL = re.compile(PGREP + r"[^;&\n]*\|\s*(?:xargs\s+(?:-\S+\s+)*)?kill\b")
 KILL_OF_PGREP = re.compile(r"\bkill\b[^;&|\n]*\$\(\s*pgrep\b|\bkill\b[^;&|\n]*`\s*pgrep\b")
-PID_SEARCH = re.compile(r"\bpgrep\b|\bps\b[^;&\n]*\|\s*(?:e?grep|awk|sed)\b|\blsof\b[^;&\n]*-t\b")
-KILL_WORD = re.compile(r"(?:^|[;&|(`\n{]|\$\(|\b(?:do|then|else|sudo|exec|xargs|nohup|timeout\s+\S+)\s)\s*(?:/bin/)?kill\b")
+PID_SEARCH = re.compile(
+    PGREP
+    + r"|" + START + r"(?:/bin/)?ps\b[^;&\n]*\|\s*(?:e?grep|awk|sed)\b"
+    + r"|" + START + r"(?:/usr/sbin/)?lsof\b[^;&|\n]*\s-[A-Za-z]*t[A-Za-z]*\b"
+)
+KILL_WORD = re.compile(START + r"(?:/bin/)?kill\b")
 
-text = QUOTED.sub(" ", command)
+
+def executable_text(raw):
+    without_single = SINGLE_QUOTED.sub(" ", raw)
+
+    def keep_substitutions(match):
+        found = [" $(" + (inner or backticked) + ")" for inner, backticked in SUBSTITUTION.findall(match.group(1))]
+        return " " + " ".join(found) + " "
+
+    return DOUBLE_QUOTED.sub(keep_substitutions, without_single)
+
+
+text = executable_text(command)
 
 
 def pkill_by_parent_only(arguments):
