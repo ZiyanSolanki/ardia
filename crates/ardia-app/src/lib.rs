@@ -147,6 +147,8 @@ pub mod shell;
 pub mod shutdown_watchdog;
 pub mod sidebar_edge;
 pub mod site;
+#[cfg(test)]
+pub(crate) mod sparse_files;
 pub mod symbols;
 pub mod sync_engine;
 pub mod sync_status;
