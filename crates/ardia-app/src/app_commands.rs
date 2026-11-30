@@ -140,6 +140,11 @@ impl AppCoordinator {
         command: &str,
         arg: Option<&str>,
     ) -> Result<CommandOutcome, String> {
+        if let Some(field) =
+            crate::menu_marks::menu_list_field(&self.store().snapshot(), command, arg)
+        {
+            ardia_telemetry::counts::count(field);
+        }
         match self.window_for_menu(&joined(command, arg)) {
             Some(window) => {
                 ardia_telemetry::counts::count("menu_commands_run_in_window");

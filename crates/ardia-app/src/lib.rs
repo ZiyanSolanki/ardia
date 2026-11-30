@@ -85,6 +85,7 @@ pub mod maps;
 pub mod meadow;
 pub mod media;
 pub mod menu_bridge;
+pub mod menu_marks;
 pub mod menu_swatch;
 pub mod menu_test;
 pub mod mouse_shortcuts;
