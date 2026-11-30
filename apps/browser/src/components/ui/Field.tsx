@@ -152,7 +152,10 @@ export function TextField({
 }) {
   const theme = useTheme();
   const input = useRef<TextInput>(null);
-  const tabStep = useFieldTabStop(input, !disabled);
+  const tabStep = useFieldTabStop(() => {
+    input.current?.focus();
+    input.current?.setSelection(0, value.length);
+  }, !disabled);
   const keyDownEvents = useKeyDownEvents(tabStep ? (onEscape ? ESCAPE_AND_TAB_KEYS : TAB_KEYS) : onEscape ? ESCAPE_KEY : undefined, extraKeys);
   return (
     <OutsidePressArea style={[{ width, opacity: disabled ? opacity.disabled : 1 }, style]}>

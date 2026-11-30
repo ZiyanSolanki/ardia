@@ -1,8 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { TextInput } from "react-native";
 import { PLATFORM_FEATURES } from "../../lib/platformFeatures";
 
-type Stop = { field: RefObject<TextInput | null>; enabled: RefObject<boolean> };
+type Stop = { enter: RefObject<() => void>; enabled: RefObject<boolean> };
 type TabStops = { join(stop: Stop): () => void; step(from: Stop, back: boolean): void };
 
 const TabStopsContext = createContext<TabStops | null>(null);
@@ -18,10 +17,10 @@ function createTabStops(): TabStops {
       return () => void stops.splice(stops.indexOf(stop), 1);
     },
     step(from, back) {
-      const ready = stops.filter((stop) => stop === from || (stop.enabled.current && stop.field.current));
+      const ready = stops.filter((stop) => stop === from || stop.enabled.current);
       const at = ready.indexOf(from);
       if (at < 0 || ready.length < 2) return;
-      ready[(at + (back ? ready.length - 1 : 1)) % ready.length].field.current?.focus();
+      ready[(at + (back ? ready.length - 1 : 1)) % ready.length].enter.current();
       noteStep?.();
     },
   };
@@ -33,11 +32,13 @@ export function FieldTabStops({ children }: { children: ReactNode }) {
   return <TabStopsContext.Provider value={stops}>{children}</TabStopsContext.Provider>;
 }
 
-export function useFieldTabStop(field: RefObject<TextInput | null>, enabled: boolean): ((back: boolean) => void) | null {
+export function useFieldTabStop(enter: () => void, enabled: boolean): ((back: boolean) => void) | null {
   const stops = useContext(TabStopsContext);
+  const enterNow = useRef(enter);
+  enterNow.current = enter;
   const enabledNow = useRef(enabled);
   enabledNow.current = enabled;
-  const [stop] = useState<Stop>(() => ({ field, enabled: enabledNow }));
+  const [stop] = useState<Stop>(() => ({ enter: enterNow, enabled: enabledNow }));
   useEffect(() => stops?.join(stop), [stops, stop]);
   return stops && enabled ? (back) => stops.step(stop, back) : null;
 }
