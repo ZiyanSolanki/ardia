@@ -9,11 +9,18 @@ use crate::plugins::beneath::Folder;
 pub const MANIFEST_UNREADABLE: &str = "Manifest file is missing or unreadable";
 const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ICON_BYTES: usize = 1024 * 1024;
-const MAX_ICON_SIDE: u32 = 2048;
-const MAX_ICON_DECODE: u64 = 32 * 1024 * 1024;
+const MAX_ICON_SIDE: u32 = 512;
+const MAX_ICON_DECODE: u64 = 8 * 1024 * 1024;
 const ICON_SIZE: i64 = 128;
 const ICON_PREVIEW: u32 = 128;
-const ICON_TYPES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "ico", "bmp"];
+const ICON_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "ico", "bmp"];
+const PREVIEWED: [image::ImageFormat; 5] = [
+    image::ImageFormat::Png,
+    image::ImageFormat::Jpeg,
+    image::ImageFormat::Gif,
+    image::ImageFormat::Ico,
+    image::ImageFormat::Bmp,
+];
 
 fn strip_relaxed_json(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
@@ -181,6 +188,12 @@ fn icon_preview(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
+    if !reader
+        .format()
+        .is_some_and(|format| PREVIEWED.contains(&format))
+    {
+        return None;
+    }
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_ICON_SIDE);
     limits.max_image_height = Some(MAX_ICON_SIDE);
@@ -452,6 +465,14 @@ mod tests {
         std::fs::write(dir.join("wide.png"), png_of(MAX_ICON_SIDE + 1, 1)).unwrap();
         std::fs::write(dir.join("mislabeled.jpg"), png_of(64, 64)).unwrap();
         std::fs::write(dir.join("noise.png"), [7u8; 64]).unwrap();
+        let mut webp = Vec::new();
+        image::DynamicImage::new_rgba8(8, 8)
+            .write_to(
+                &mut std::io::Cursor::new(&mut webp),
+                image::ImageFormat::WebP,
+            )
+            .unwrap();
+        std::fs::write(dir.join("named.png"), webp).unwrap();
         std::fs::write(
             dir.join("outside.svg"),
             r#"<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/hosts"/></svg>"#,
@@ -465,6 +486,11 @@ mod tests {
             icon_data(&opened, "outside.svg"),
             None,
             "SVG isn't previewed"
+        );
+        assert_eq!(
+            icon_data(&opened, "named.png"),
+            None,
+            "WebP bytes aren't previewed whatever the name says"
         );
         let shown = icon_data(&opened, "mislabeled.jpg").map(Value::String);
         assert_eq!(
