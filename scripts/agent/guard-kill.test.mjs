@@ -27,6 +27,9 @@ const blocked = [
   "pids=$(pgrep -f bb-push); command kill $pids",
   "pids=$(pgrep -f bb-push); env kill $pids",
   "pids=\"$(pgrep -f bb-push)\"; kill $pids",
+  "echo \"'\"; pkill -f cargo; echo \"'\"",
+  "echo \"don't\"; pgrep -f 'cargo' | xargs kill",
+  "LC_ALL=C pgrep -f cargo | xargs kill",
 ];
 
 const allowed = [
@@ -43,6 +46,7 @@ const allowed = [
   "printf '%s\\n' pgrep; kill 4242",
   "lsof -ti :9611",
   "echo \"pids are $(echo 4242)\"; kill 4242",
+  "echo \"\\$(pkill -f cargo)\"",
 ];
 
 for (const command of blocked) {

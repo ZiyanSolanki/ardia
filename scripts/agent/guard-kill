@@ -14,11 +14,9 @@ try:
 except Exception:
     sys.exit(0)
 
-SINGLE_QUOTED = re.compile(r"'[^']*'")
-DOUBLE_QUOTED = re.compile(r"\"((?:[^\"\\]|\\.)*)\"")
-SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 PREFIX = r"(?:sudo|exec|xargs(?:\s+-\S+)*|timeout\s+\S+|nohup|command|builtin|env(?:\s+-\S+)*(?:\s+\S+=\S+)*|do|then|else)"
-START = r"(?:^|[;&|(`\n{]|\$\(|\b" + PREFIX + r"\s+)\s*"
+ASSIGNMENTS = r"(?:[A-Za-z_]\w*=\S*\s+)*"
+START = r"(?:^|[;&|(`\n{]|\$\(|\b" + PREFIX + r"\s+)\s*" + ASSIGNMENTS
 PKILL = re.compile(START + r"(?:/usr/bin/)?pkill\b((?:\s+[^;&|\n)]*)?)")
 KILLALL = re.compile(START + r"(?:/usr/bin/)?killall\b")
 PGREP = START + r"(?:/usr/bin/)?pgrep\b"
@@ -32,14 +30,80 @@ PID_SEARCH = re.compile(
 KILL_WORD = re.compile(START + r"(?:/bin/)?kill\b")
 
 
+def closing_paren(raw, start):
+    depth = 1
+    index = start
+    while index < len(raw):
+        char = raw[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return len(raw)
+
+
+def closing_backtick(raw, start):
+    index = start
+    while index < len(raw):
+        if raw[index] == "\\":
+            index += 2
+            continue
+        if raw[index] == "`":
+            return index
+        index += 1
+    return len(raw)
+
+
 def executable_text(raw):
-    without_single = SINGLE_QUOTED.sub(" ", raw)
-
-    def keep_substitutions(match):
-        found = [" $(" + (inner or backticked) + ")" for inner, backticked in SUBSTITUTION.findall(match.group(1))]
-        return " " + " ".join(found) + " "
-
-    return DOUBLE_QUOTED.sub(keep_substitutions, without_single)
+    out = []
+    index = 0
+    state = None
+    while index < len(raw):
+        char = raw[index]
+        if state is None:
+            if char == "\\":
+                out.append(" ")
+                index += 2
+            elif char == "'":
+                state = "single"
+                out.append(" ")
+                index += 1
+            elif char == '"':
+                state = "double"
+                out.append(" ")
+                index += 1
+            else:
+                out.append(char)
+                index += 1
+        elif state == "single":
+            if char == "'":
+                state = None
+                out.append(" ")
+            index += 1
+        else:
+            if char == "\\":
+                index += 2
+            elif char == '"':
+                state = None
+                out.append(" ")
+                index += 1
+            elif char == "$" and raw[index + 1 : index + 2] == "(":
+                end = closing_paren(raw, index + 2)
+                out.append(" $(" + executable_text(raw[index + 2 : end]) + ") ")
+                index = end + 1
+            elif char == "`":
+                end = closing_backtick(raw, index + 1)
+                out.append(" $(" + executable_text(raw[index + 1 : end]) + ") ")
+                index = end + 1
+            else:
+                index += 1
+    return "".join(out)
 
 
 text = executable_text(command)
