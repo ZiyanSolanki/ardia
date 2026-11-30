@@ -67,14 +67,16 @@ thread_local! {
     static NEXT_EXTERNAL: Cell<u64> = const { Cell::new(0) };
     static NEXT_TRUST: Cell<u64> = const { Cell::new(0) };
     static HISTORY_DIR: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-    static CHALLENGES: RefCell<HashMap<u64, ChallengeAnswer>> = RefCell::new(HashMap::new());
+    static CHALLENGES: RefCell<HashMap<u64, crate::counted::Counted<ChallengeAnswer>>> = RefCell::new(HashMap::new());
     static NEXT_CHALLENGE: Cell<u64> = const { Cell::new(0) };
 }
 
 type MainJob = Box<dyn FnOnce() + Send>;
 
-fn main_jobs() -> &'static SafetyMutex<Vec<MainJob>> {
-    static JOBS: SafetyOnce<SafetyMutex<Vec<MainJob>>> = SafetyOnce::new();
+type QueuedJob = crate::counted::Counted<MainJob>;
+
+fn main_jobs() -> &'static SafetyMutex<Vec<QueuedJob>> {
+    static JOBS: SafetyOnce<SafetyMutex<Vec<QueuedJob>>> = SafetyOnce::new();
     JOBS.get_or_init(|| SafetyMutex::new(Vec::new()))
 }
 
@@ -133,12 +135,13 @@ define_class!(
     impl MainPump {
         #[unsafe(method(ardiaRunJobs))]
         fn run_jobs(&self) {
-            let jobs: Vec<MainJob> = main_jobs()
+            let jobs: Vec<QueuedJob> = main_jobs()
                 .lock()
                 .map(|mut jobs| std::mem::take(&mut *jobs))
                 .unwrap_or_default();
             for job in jobs {
-                job();
+                let _counting = job.enter();
+                job.into_inner()();
             }
         }
     }
@@ -159,38 +162,35 @@ fn ensure_pump() -> bool {
 
 pub fn close_main_pump() {
     let closed = pump_slot().lock().ok().and_then(|mut slot| slot.close());
-    let waiting: Vec<MainJob> = main_jobs()
+    let waiting: Vec<QueuedJob> = main_jobs()
         .lock()
         .map(|mut jobs| std::mem::take(&mut *jobs))
         .unwrap_or_default();
-    count_dropped_jobs(waiting.len());
-    drop(waiting);
+    for job in waiting {
+        let _counting = job.enter();
+        count_dropped_job();
+        drop(job.into_inner());
+    }
     answer_parked_challenges();
     drop(closed);
 }
 
-fn count_dropped_jobs(dropped: usize) {
-    for _ in 0..dropped {
-        ardia_telemetry::counts::count(MAIN_JOBS_DROPPED);
-    }
+fn count_dropped_job() {
+    ardia_telemetry::counts::count(MAIN_JOBS_DROPPED);
 }
 
 fn on_main(job: MainJob) {
     let Ok(slot) = pump_slot().lock() else {
-        count_dropped_jobs(1);
+        count_dropped_job();
         return;
     };
     let Some(pump) = slot.current() else {
         drop(slot);
-        count_dropped_jobs(1);
+        count_dropped_job();
         return;
     };
-    let carried = crate::counted::carried();
     if let Ok(mut jobs) = main_jobs().lock() {
-        jobs.push(Box::new(move || {
-            let _counting = carried.enter();
-            job()
-        }));
+        jobs.push(crate::counted::Counted::new(job));
     }
     unsafe {
         let _: () = msg_send![
@@ -235,17 +235,26 @@ fn park_challenge(answer: ChallengeAnswer) -> u64 {
         next.set(id);
         id
     });
-    CHALLENGES.with(|parked| parked.borrow_mut().insert(id, answer));
+    CHALLENGES.with(|parked| {
+        parked
+            .borrow_mut()
+            .insert(id, crate::counted::Counted::new(answer))
+    });
     id
 }
 
 fn take_challenge(id: u64) -> Option<ChallengeAnswer> {
-    CHALLENGES.with(|parked| parked.borrow_mut().remove(&id))
+    CHALLENGES
+        .with(|parked| parked.borrow_mut().remove(&id))
+        .map(crate::counted::Counted::into_inner)
 }
 
 fn answer_parked_challenges() {
     let parked = CHALLENGES.with(|parked| std::mem::take(&mut *parked.borrow_mut()));
-    drop(parked);
+    for (_, answer) in parked {
+        let _counting = answer.enter();
+        drop(answer.into_inner());
+    }
 }
 
 fn check_challenge_off_main(
@@ -1471,15 +1480,15 @@ fn answer_challenge(
     check_challenge_off_main(
         answer,
         trust,
-        move |trust| {
-            let _counting = carried.enter();
-            security::evaluate(trust.address())
-        },
+        |trust| security::evaluate(trust.address()),
         move |errors| !errors.is_empty() && certs::allows(&store, private, &host, &print, errors),
         |work| {
             std::thread::Builder::new()
                 .name("ardia-webkit-trust".into())
-                .spawn(work)
+                .spawn(move || {
+                    let _counting = carried.enter();
+                    work()
+                })
                 .map(drop)
         },
         on_main,
