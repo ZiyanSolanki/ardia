@@ -625,7 +625,7 @@ mod mac {
         suggested: &str,
         handler: RcBlock<dyn Fn(*mut NSURL)>,
     ) {
-        let Some(key) = key_of(download) else {
+        let Some(key) = key_of(download).filter(|_| !DESTINATIONS_CLOSED.with(Cell::get)) else {
             handler.call((std::ptr::null_mut(),));
             return;
         };

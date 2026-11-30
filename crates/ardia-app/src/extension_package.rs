@@ -14,11 +14,9 @@ const MAX_ICON_DECODE: u64 = 8 * 1024 * 1024;
 const ICON_SIZE: i64 = 128;
 const ICON_PREVIEW: u32 = 128;
 const ICON_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "ico", "bmp"];
-const PREVIEWED: [image::ImageFormat; 5] = [
+const PREVIEWED: [image::ImageFormat; 3] = [
     image::ImageFormat::Png,
     image::ImageFormat::Jpeg,
-    image::ImageFormat::Gif,
-    image::ImageFormat::Ico,
     image::ImageFormat::Bmp,
 ];
 
@@ -473,6 +471,11 @@ mod tests {
             )
             .unwrap();
         std::fs::write(dir.join("named.png"), webp).unwrap();
+        let mut gif = Vec::new();
+        image::DynamicImage::new_rgba8(8, 8)
+            .write_to(&mut std::io::Cursor::new(&mut gif), image::ImageFormat::Gif)
+            .unwrap();
+        std::fs::write(dir.join("frames.gif"), gif).unwrap();
         std::fs::write(
             dir.join("outside.svg"),
             r#"<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/hosts"/></svg>"#,
@@ -491,6 +494,11 @@ mod tests {
             icon_data(&opened, "named.png"),
             None,
             "WebP bytes aren't previewed whatever the name says"
+        );
+        assert_eq!(
+            icon_data(&opened, "frames.gif"),
+            None,
+            "GIF frames can outgrow the checked canvas, so GIF isn't previewed"
         );
         let shown = icon_data(&opened, "mislabeled.jpg").map(Value::String);
         assert_eq!(
