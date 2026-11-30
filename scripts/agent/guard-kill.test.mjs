@@ -1,0 +1,45 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const guard = join(dirname(fileURLToPath(import.meta.url)), "guard-kill");
+
+function verdict(command) {
+  const run = spawnSync(guard, [], { input: JSON.stringify({ tool_input: { command } }), encoding: "utf8" });
+  return run.status === 2 ? "blocked" : "allowed";
+}
+
+const blocked = [
+  "pkill -f ardia",
+  "killall Ardia",
+  "pgrep -f gpui-checks | xargs kill",
+  "kill $(pgrep -f scripts/agent/run)",
+  "for p in $(pgrep -f 'scripts/agent/run|gpui-checks.sh'); do kill $p; done",
+  "for p in $(pgrep -f cargo); do kill -TERM \"$p\"; done",
+  "pids=$(pgrep -f bb-push); kill $pids",
+  "ps -Ao pid,command | grep gpui | awk '{print $1}' | while read p; do kill $p; done",
+  "kill -9 $(lsof -t -i :9611)",
+  "lsof -t -i :9611 > /tmp/p; kill $(cat /tmp/p)",
+];
+
+const allowed = [
+  "kill 4242",
+  "kill -TERM 4242 4243",
+  "pkill -P 4242",
+  "pkill -P $pid",
+  "pgrep -fl gpui-checks",
+  "ps -Ao pid,command | grep gpui",
+  "lsof -t -i :9611",
+  "echo 'kill $(pgrep x)'",
+  "git log --grep=kill",
+];
+
+for (const command of blocked) {
+  test(`blocks: ${command}`, () => assert.equal(verdict(command), "blocked"));
+}
+
+for (const command of allowed) {
+  test(`allows: ${command}`, () => assert.equal(verdict(command), "allowed"));
+}

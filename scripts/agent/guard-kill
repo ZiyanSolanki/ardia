@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # Claude Code PreToolUse hook: refuses Bash commands that kill processes by name or pattern
-# (pkill, killall, pgrep … | xargs kill, kill $(pgrep …)), which have hit other agents' and the owner's apps.
+# (pkill, killall, pgrep … | xargs kill, kill $(pgrep …), or a kill in the same command as a pgrep, ps | grep or lsof -t
+# search, such as a for loop over its output), which have hit other agents' and the owner's apps.
 # Kill the pids you started instead: kill <pid>, or pkill -P <your pid> for your own children.
 import json, re, sys
 
 if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
-    print("\n".join(line[2:] for line in open(__file__).read().splitlines()[1:4]))
+    print("\n".join(line[2:] for line in open(__file__).read().splitlines()[1:5]))
     sys.exit(0)
 
 try:
@@ -19,6 +20,8 @@ PKILL = re.compile(START + r"(?:/usr/bin/)?pkill\b((?:\s+[^;&|\n)]*)?)")
 KILLALL = re.compile(START + r"(?:/usr/bin/)?killall\b")
 PGREP_TO_KILL = re.compile(r"\bpgrep\b[^;&\n]*\|\s*(?:xargs\s+(?:-\S+\s+)*)?kill\b")
 KILL_OF_PGREP = re.compile(r"\bkill\b[^;&|\n]*\$\(\s*pgrep\b|\bkill\b[^;&|\n]*`\s*pgrep\b")
+PID_SEARCH = re.compile(r"\bpgrep\b|\bps\b[^;&\n]*\|\s*(?:e?grep|awk|sed)\b|\blsof\b[^;&\n]*-t\b")
+KILL_WORD = re.compile(r"(?:^|[;&|(`\n{]|\$\(|\b(?:do|then|else|sudo|exec|xargs|nohup|timeout\s+\S+)\s)\s*(?:/bin/)?kill\b")
 
 text = QUOTED.sub(" ", command)
 
@@ -36,6 +39,8 @@ if KILLALL.search(text):
     reasons.append("killall")
 if PGREP_TO_KILL.search(text) or KILL_OF_PGREP.search(text):
     reasons.append("kill of pgrep matches")
+elif PID_SEARCH.search(text) and KILL_WORD.search(text):
+    reasons.append("kill in the same command as a pid search")
 
 if reasons:
     sys.stderr.write(
