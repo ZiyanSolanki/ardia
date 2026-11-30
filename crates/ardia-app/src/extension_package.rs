@@ -60,12 +60,32 @@ fn strip_relaxed_json(text: &str) -> String {
     out
 }
 
-fn load_object(path: &Path) -> Option<Map<String, Value>> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_MANIFEST_BYTES {
+fn open_regular(path: &Path) -> Option<(std::fs::File, u64)> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    meta.is_file().then_some((file, meta.len()))
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let (file, length) = open_regular(path)?;
+    if length > limit {
         return None;
     }
-    let text = std::fs::read_to_string(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+fn load_object(path: &Path) -> Option<Map<String, Value>> {
+    let text = String::from_utf8(read_bounded(path, MAX_MANIFEST_BYTES)?).ok()?;
     let text = text.trim_start_matches('\u{feff}');
     let value: Value = serde_json::from_str(text)
         .or_else(|_| serde_json::from_str(&strip_relaxed_json(text)))
@@ -173,9 +193,8 @@ pub fn contained_icon(folder: &Path, relative: &str) -> Option<PathBuf> {
         return None;
     }
     let path = folder.join(rel);
-    std::fs::metadata(&path)
-        .ok()
-        .filter(|m| m.is_file() && m.len() > 0)
+    open_regular(&path)
+        .filter(|(_, length)| *length > 0)
         .map(|_| path)
 }
 
@@ -315,6 +334,69 @@ mod tests {
             inspect_unpacked(&dir)["error"],
             "The localization file _locales/en/messages.json is invalid"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn fifo(path: &Path) {
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    fn within_seconds<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (sent, got) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(work());
+        });
+        got.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the reader returned instead of waiting on the file")
+    }
+
+    #[test]
+    fn a_fifo_manifest_locale_or_icon_is_refused_without_waiting_for_a_writer() {
+        let dir = folder("fifo");
+        std::fs::create_dir_all(dir.join("_locales/en")).unwrap();
+        fifo(&dir.join("_locales/en/messages.json"));
+        fifo(&dir.join("icon.png"));
+        assert_eq!(read_bounded(&dir.join("icon.png"), 1), None);
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{ "name": "Pipes", "icons": { "128": "icon.png" } }"#,
+        )
+        .unwrap();
+        let read = dir.clone();
+        let info = within_seconds(move || inspect_unpacked(&read));
+        assert_eq!(info["name"], "Pipes");
+        assert_eq!(info["icon"], Value::Null);
+        std::fs::remove_file(dir.join("manifest.json")).unwrap();
+        fifo(&dir.join("manifest.json"));
+        let read = dir.clone();
+        let info = within_seconds(move || inspect_unpacked(&read));
+        assert_eq!(info["error"], MANIFEST_UNREADABLE);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_symlinked_manifest_or_icon_is_not_followed_out_of_the_folder() {
+        let dir = folder("links");
+        let outside = folder("links-outside");
+        std::fs::write(outside.join("logo.png"), [1u8, 2, 3]).unwrap();
+        std::fs::write(outside.join("manifest.json"), r#"{ "name": "Elsewhere" }"#).unwrap();
+        std::os::unix::fs::symlink(outside.join("logo.png"), dir.join("icon.png")).unwrap();
+        assert_eq!(contained_icon(&dir, "icon.png"), None);
+        std::os::unix::fs::symlink(outside.join("manifest.json"), dir.join("manifest.json"))
+            .unwrap();
+        assert_eq!(inspect_unpacked(&dir)["error"], MANIFEST_UNREADABLE);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn a_manifest_over_its_limit_is_refused() {
+        let dir = folder("large");
+        let path = dir.join("big.json");
+        std::fs::write(&path, b"{}   ").unwrap();
+        assert_eq!(read_bounded(&path, 4), None);
+        assert_eq!(read_bounded(&path, 5).as_deref(), Some(&b"{}   "[..]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
