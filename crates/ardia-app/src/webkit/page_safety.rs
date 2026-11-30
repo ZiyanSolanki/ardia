@@ -205,28 +205,32 @@ fn on_main(job: MainJob) {
 
 type ChallengeAnswer = crate::webkit::answer::Answer<Option<HeldTrust>>;
 
-struct HeldTrust(usize);
+struct HeldTrust(*const OpaqueSecTrust);
 
 unsafe impl Send for HeldTrust {}
 
 impl HeldTrust {
-    unsafe fn retain(trust: *const c_void) -> Self {
-        Self(unsafe { security::CFRetain(trust) } as usize)
+    unsafe fn retain(trust: *const OpaqueSecTrust) -> Self {
+        Self(unsafe { security::CFRetain(trust.cast()) }.cast())
     }
 
     #[cfg(test)]
-    unsafe fn adopt(retained: usize) -> Self {
-        Self(retained)
+    unsafe fn adopt(retained: *const c_void) -> Self {
+        Self(retained.cast())
+    }
+
+    fn trust(&self) -> *const OpaqueSecTrust {
+        self.0
     }
 
     fn address(&self) -> usize {
-        self.0
+        self.0 as usize
     }
 }
 
 impl Drop for HeldTrust {
     fn drop(&mut self) {
-        unsafe { security::CFRelease(self.0 as *const c_void) };
+        unsafe { security::CFRelease(self.0.cast()) };
     }
 }
 
@@ -901,7 +905,7 @@ fn peer_trust(error: &NSError) -> Option<HeldTrust> {
         {
             return None;
         }
-        Some(HeldTrust::retain(trust as *const c_void))
+        Some(HeldTrust::retain(trust as *const OpaqueSecTrust))
     }
 }
 
@@ -1458,7 +1462,7 @@ fn answer_challenge(
         Some(trust) => unsafe {
             let credential: Retained<AnyObject> = msg_send![
                 objc2::class!(NSURLCredential),
-                credentialForTrust: trust.address() as *const OpaqueSecTrust
+                credentialForTrust: trust.trust()
             ];
             handler.call((0, Retained::as_ptr(&credential).cast_mut()));
         },
@@ -1525,7 +1529,7 @@ unsafe fn exception_check(delegate: &PageDelegate, challenge: &AnyObject) -> Opt
             return None;
         }
         Some(ExceptionCheck {
-            trust: HeldTrust::retain(trust.cast()),
+            trust: HeldTrust::retain(trust),
             store,
             private,
             host,
@@ -3021,7 +3025,7 @@ mod challenge_tests {
         }
 
         fn held(&self) -> HeldTrust {
-            unsafe { HeldTrust::adopt(security::CFRetain(self.0) as usize) }
+            unsafe { HeldTrust::adopt(security::CFRetain(self.0)) }
         }
 
         fn extra_holds(&self) -> isize {
