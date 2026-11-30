@@ -164,7 +164,9 @@ export function recentTabIds(s: BrowserState, windowId: string, now = Date.now()
   const loose: Tab[] = [];
   for (const t of open) {
     if (t.id === current || !t.unseen) continue;
-    const parent = t.openerId && t.openerId !== t.id ? available.get(t.openerId) : undefined;
+    // `openerId` is the close-successor hint and is forgotten on an unrelated switch, a typed address or a foreground link.
+    // `linkOpenerId` is set once, so a link keeps its seat behind the tab it came from after you leave that tab.
+    const parent = [t.openerId, t.linkOpenerId].map((id) => (id && id !== t.id ? available.get(id) : undefined)).find(Boolean);
     if (!parent) {
       loose.push(t);
       continue;
