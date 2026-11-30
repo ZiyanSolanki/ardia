@@ -80,7 +80,7 @@ let noteTabStep: (() => void) | null = null;
 
 export const watchFieldTabSteps = (note: () => void) => void (noteTabStep = note);
 
-const readsBefore = (a: TabStop, b: TabStop) => (a.place && b.place ? a.place[0] - b.place[0] || a.place[1] - b.place[1] : 0);
+const readsBefore = (a: Place | null, b: Place | null) => (a && b ? a[0] - b[0] || a[1] - b[1] : 0);
 
 export function createTabStops(onCount: (count: number) => void): TabStops {
   const stops: TabStop[] = [];
@@ -98,10 +98,11 @@ export function createTabStops(onCount: (count: number) => void): TabStops {
       };
     },
     step(from, back) {
-      const ordered = stops.map((stop, at) => ({ stop, at })).sort((a, b) => readsBefore(a.stop, b.stop) || a.at - b.at);
-      const at = ordered.findIndex((entry) => entry.stop === from);
+      const placed = stops.every((stop) => stop.place);
+      const ordered = placed ? stops.map((stop, at) => ({ stop, at })).sort((a, b) => readsBefore(a.stop.place, b.stop.place) || a.at - b.at).map((entry) => entry.stop) : stops;
+      const at = ordered.indexOf(from);
       if (at < 0 || ordered.length < 2) return;
-      ordered[(at + (back ? ordered.length - 1 : 1)) % ordered.length]?.stop.enter();
+      ordered[(at + (back ? ordered.length - 1 : 1)) % ordered.length]?.enter();
       noteTabStep?.();
       relocate();
     },
@@ -110,7 +111,7 @@ export function createTabStops(onCount: (count: number) => void): TabStops {
 
 const TAB_KEYS = [false, true].map((shiftKey) => ({ key: "Tab", shiftKey, altKey: false, ctrlKey: false, metaKey: false }));
 
-export function useFieldTabStop(value: string, joins: boolean, keys: ExtraKey[] | undefined) {
+export function useFieldTabStop(value: string, joins: boolean, takesTab: boolean, keys: ExtraKey[] | undefined) {
   const scope = useContext(TabStopsContext);
   const input = useRef<TextInput>(null);
   const length = useRef(value.length);
@@ -125,7 +126,7 @@ export function useFieldTabStop(value: string, joins: boolean, keys: ExtraKey[] 
   }));
   const stops = scope?.stops;
   useEffect(() => (joins ? stops?.join(stop) : undefined), [stops, stop, joins]);
-  const steps = !!scope && joins && scope.count > 1;
+  const steps = !!scope && joins && takesTab && scope.count > 1;
   const withTab = useMemo(() => (steps ? [...(keys ?? []), ...TAB_KEYS] : keys), [steps, keys]);
   const step = (pressed: ExtraKey) => {
     if (!steps || pressed.key !== "Tab" || pressed.altKey || pressed.ctrlKey || pressed.metaKey) return false;

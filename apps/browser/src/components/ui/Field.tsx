@@ -148,7 +148,7 @@ export function TextField({
   style?: StyleProp<ViewStyle>;
 }) {
   const theme = useTheme();
-  const field = useFieldTabStop(value, !disabled && !multiline, useKeyDownEvents(onEscape ? ESCAPE_KEY : undefined, extraKeys));
+  const field = useFieldTabStop(value, !disabled, !multiline, useKeyDownEvents(onEscape ? ESCAPE_KEY : undefined, extraKeys));
   return (
     <OutsidePressArea style={[{ width, opacity: disabled ? opacity.disabled : 1 }, style]}>
       <View
