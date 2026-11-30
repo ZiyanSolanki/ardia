@@ -598,7 +598,7 @@ impl Shell {
             .register_gpui_window(window.clone(), handle);
         let opening = (kind == WindowKind::LittleArdia).then(|| {
             let opening = crate::little_handoff::take_opening(&window);
-            crate::little_handoff::opened(&window, opening.return_to.as_deref());
+            crate::little_handoff::opened(&window, opening.return_to.as_ref());
             opening
         });
         if let Some(host) = host {
