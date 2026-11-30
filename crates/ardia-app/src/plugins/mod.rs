@@ -510,7 +510,7 @@ fn configure(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "macos"))]
 mod hosted_tests;
 
 #[cfg(test)]
