@@ -261,6 +261,8 @@
   "usage_counts.update_button_clicks": "Clicks on the Update button, which install and relaunch, or open the updater when the update isn't downloaded yet",
   "usage_counts.update_checks_after_update": "Update checks run at once on the first launch of a newly installed version, whatever the last check's time",
   "usage_counts.update_checks_overdue_at_launch": "Update checks run at launch because the last one was longer ago than the channel's interval (the Mac was asleep or Ardia was quit)",
-  "usage_counts.update_stale_downloads_replaced": "Downloaded updates dropped before install because the feed already had a newer build for this channel, so the newer one was downloaded instead"
+  "usage_counts.update_stale_downloads_replaced": "Downloaded updates dropped before install because the feed already had a newer build for this channel, so the newer one was downloaded instead",
+  "tab_presses.drops_gap_pinned_row": "Accepted sidebar drops that put a tab in the pinned rows (the drop had something to do, a tab let go in its own place included); not a subset of drops_gap, which counts every drop at a gap, a tab from another profile included",
+  "tab_presses.drops_gap_under_pinned_group": "Of those pinned-row drops, a row dragged up from this profile's tab list (not a Top Apps tile, a split pane, another profile's tab or a pinned row) into the space under a pinned group, expanded or collapsed, that ends the pinned rows"
  }
 }
