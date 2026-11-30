@@ -43,10 +43,10 @@ export function Dialog({
   }, []);
   const content = onSubmit ? (
     <DialogKeys onDismiss={onDismiss} onSubmit={onSubmit} pad={pad}>
-      {children}
+      <FieldTabStops>{children}</FieldTabStops>
     </DialogKeys>
   ) : (
-    children
+    <FieldTabStops>{children}</FieldTabStops>
   );
   const padding = onSubmit ? undefined : space[pad];
   const surface = (
@@ -55,7 +55,7 @@ export function Dialog({
       shadow={shadow.dialog}
       style={place ? { position: "absolute", ...place, width: surfaceWidth, padding } : { width: surfaceWidth, maxHeight, padding }}
     >
-      <FieldTabStops>{content}</FieldTabStops>
+      {content}
     </Panel>
   );
   if (place)
