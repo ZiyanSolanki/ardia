@@ -225,10 +225,10 @@ mod mac {
     unsafe extern "C" {
         fn CGWindowListCopyWindowInfo(option: u32, window: u32) -> *const AnyObject;
         fn CFRelease(object: *const c_void);
-        fn CFPreferencesAppSynchronize(application: *const AnyObject) -> u8;
+        fn CFPreferencesAppSynchronize(application: *const c_void) -> u8;
         fn CFPreferencesGetAppBooleanValue(
-            key: *const AnyObject,
-            application: *const AnyObject,
+            key: *const c_void,
+            application: *const c_void,
             valid: *mut u8,
         ) -> u8;
         fn getpid() -> i32;
