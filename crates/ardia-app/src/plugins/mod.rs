@@ -1,3 +1,7 @@
+#[cfg(unix)]
+pub mod beneath;
+#[cfg(not(unix))]
+#[path = "beneath_unsupported.rs"]
 pub mod beneath;
 pub mod consent;
 pub mod defaults;
@@ -506,7 +510,7 @@ fn configure(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod hosted_tests;
 
 #[cfg(test)]
