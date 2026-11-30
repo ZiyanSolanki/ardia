@@ -20,6 +20,11 @@ export function sheetDismisses(offset: number, height: number, velocity: number)
   return velocity > SHEET_FLING_DISMISS || (velocity >= 0 && offset > height * SHEET_DISMISS_SHARE);
 }
 
+export function sheetBackgroundMoves(progress: number): boolean {
+  "worklet";
+  return progress > 0 && progress < 1;
+}
+
 export function backgroundScale(progress: number): number {
   "worklet";
   return 1 - SHEET_BACKGROUND_SHRINK * progress;

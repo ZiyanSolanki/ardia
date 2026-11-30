@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { StyleSheet, useWindowDimensions, View, type ViewInstance, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { Platform, StyleSheet, useWindowDimensions, View, type ViewInstance, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   runOnJS,
@@ -13,7 +13,7 @@ import Animated, {
 import { useCoverFocus } from "./coverFocus";
 import { useReduceMotion } from "./contrast";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { backgroundScale, draggedOffset, sheetDismisses, sheetProgress } from "../../lib/sheetDrag";
+import { backgroundScale, draggedOffset, sheetBackgroundMoves, sheetDismisses, sheetProgress } from "../../lib/sheetDrag";
 import { initialPresence, presenceSettled, presenceShown, presenceTarget } from "../../lib/sheetPresence";
 import { reducedMotionMs, tabsCurve, tabsMotion } from "./motion";
 import { screenCornerRadius } from "../../state/app/displayCorner";
@@ -218,13 +218,23 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
 export function SheetBackground({ progress, children }: { progress: SharedValue<number>; children: ReactNode }) {
   const theme = useTheme();
   const material = useDesign() === "material";
+  const [moving, setMoving] = useState(false);
+  useAnimatedReaction(
+    () => !material && sheetBackgroundMoves(progress.value),
+    (now, before) => {
+      if (now !== before) runOnJS(setMoving)(now);
+    },
+    [material],
+  );
   const shrink = useAnimatedStyle(() => ({
     transform: [{ scale: material ? 1 : backgroundScale(progress.value) }],
     borderRadius: !material && progress.value > 0 ? sheetLayout.backgroundRadius : 0,
   }));
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.canvas }]}>
-      <Animated.View style={[StyleSheet.absoluteFill, styles.clip, shrink]}>{children}</Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, styles.clip, shrink]} renderToHardwareTextureAndroid={Platform.OS === "android" && moving}>
+        {children}
+      </Animated.View>
     </View>
   );
 }

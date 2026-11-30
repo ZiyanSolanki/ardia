@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { backgroundScale, draggedOffset, rowDeletes, rowOffset, sheetDismisses, sheetProgress } from "./sheetDrag.ts";
+import { backgroundScale, draggedOffset, rowDeletes, rowOffset, sheetBackgroundMoves, sheetDismisses, sheetProgress } from "./sheetDrag.ts";
 
 test("the sheet's progress runs from 1 when up to 0 when pulled off the screen", () => {
   assert.equal(sheetProgress(0, 800), 1);
@@ -34,4 +34,11 @@ test("an archived row is deleted past 56 points to the left, or by a flick left"
   assert.equal(rowDeletes(-90, 300), false);
   assert.equal(rowOffset(30), 0);
   assert.equal(rowOffset(-30), -30);
+});
+
+test("the app behind the sheet is held on one layer only while the sheet is between down and up", () => {
+  assert.equal(sheetBackgroundMoves(0), false);
+  assert.equal(sheetBackgroundMoves(0.4), true);
+  assert.equal(sheetBackgroundMoves(0.999), true);
+  assert.equal(sheetBackgroundMoves(1), false);
 });
