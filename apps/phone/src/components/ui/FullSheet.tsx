@@ -226,13 +226,11 @@ export function SheetBackground({ progress, children }: { progress: SharedValue<
     },
     [material],
   );
-  const shrink = useAnimatedStyle(() => ({
-    transform: [{ scale: material ? 1 : backgroundScale(progress.value) }],
-    borderRadius: !material && progress.value > 0 ? sheetLayout.backgroundRadius : 0,
-  }));
+  const shrink = useAnimatedStyle(() => ({ transform: [{ scale: material ? 1 : backgroundScale(progress.value) }] }));
+  const corners = useAnimatedStyle(() => ({ borderRadius: !material && progress.value > 0 ? sheetLayout.backgroundRadius : 0 }));
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.canvas }]}>
-      <Animated.View style={[StyleSheet.absoluteFill, styles.clip, shrink]} renderToHardwareTextureAndroid={Platform.OS === "android" && moving}>
+      <Animated.View style={[StyleSheet.absoluteFill, styles.clip, corners, shrink]} renderToHardwareTextureAndroid={Platform.OS === "android" && moving}>
         {children}
       </Animated.View>
     </View>
