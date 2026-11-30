@@ -230,7 +230,7 @@ export function SheetBackground({ progress, children }: { progress: SharedValue<
   const corners = useAnimatedStyle(() => ({ borderRadius: !material && progress.value > 0 ? sheetLayout.backgroundRadius : 0 }));
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.canvas }]}>
-      <Animated.View style={[StyleSheet.absoluteFill, styles.clip, corners, shrink]} renderToHardwareTextureAndroid={Platform.OS === "android" && moving}>
+      <Animated.View style={[StyleSheet.absoluteFill, styles.clip, corners, shrink]} renderToHardwareTextureAndroid={Platform.OS === "android" && moving && false}>
         {children}
       </Animated.View>
     </View>
