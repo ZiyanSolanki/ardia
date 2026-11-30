@@ -1,6 +1,7 @@
-import { useMemo } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { TextInput } from "react-native";
 
-type ExtraKey = { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean };
+export type ExtraKey = { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean };
 
 export type ExtraKeyProps = { extraKeys?: readonly ExtraKey[]; onExtraKey?: (pressed: ExtraKey) => boolean };
 
@@ -68,4 +69,68 @@ const sharedHeldEscape = createHeldEscape();
 
 export function useHeldEscape() {
   return sharedHeldEscape;
+}
+
+type Place = readonly [top: number, left: number];
+type TabStop = { enter: () => void; locate: (found: (place: Place) => void) => void; place: Place | null };
+export type TabStops = { join(stop: TabStop): () => void; step(from: TabStop, back: boolean): void };
+
+export const TabStopsContext = createContext<{ stops: TabStops; count: number } | null>(null);
+let noteTabStep: (() => void) | null = null;
+
+export const watchFieldTabSteps = (note: () => void) => void (noteTabStep = note);
+
+const readsBefore = (a: TabStop, b: TabStop) => (a.place && b.place ? a.place[0] - b.place[0] || a.place[1] - b.place[1] : 0);
+
+export function createTabStops(onCount: (count: number) => void): TabStops {
+  const stops: TabStop[] = [];
+  const relocate = () => {
+    for (const stop of stops) stop.locate((place) => (stop.place = place));
+  };
+  return {
+    join(stop) {
+      stops.push(stop);
+      onCount(stops.length);
+      relocate();
+      return () => {
+        stops.splice(stops.indexOf(stop), 1);
+        onCount(stops.length);
+      };
+    },
+    step(from, back) {
+      const ordered = stops.map((stop, at) => ({ stop, at })).sort((a, b) => readsBefore(a.stop, b.stop) || a.at - b.at);
+      const at = ordered.findIndex((entry) => entry.stop === from);
+      if (at < 0 || ordered.length < 2) return;
+      ordered[(at + (back ? ordered.length - 1 : 1)) % ordered.length].stop.enter();
+      noteTabStep?.();
+      relocate();
+    },
+  };
+}
+
+const TAB_KEYS = [false, true].map((shiftKey) => ({ key: "Tab", shiftKey, altKey: false, ctrlKey: false, metaKey: false }));
+
+export function useFieldTabStop(value: string, joins: boolean, keys: ExtraKey[] | undefined) {
+  const scope = useContext(TabStopsContext);
+  const input = useRef<TextInput>(null);
+  const length = useRef(value.length);
+  length.current = value.length;
+  const [stop] = useState<TabStop>(() => ({
+    enter: () => {
+      input.current?.focus();
+      input.current?.setSelection(0, length.current);
+    },
+    locate: (found) => input.current?.measureInWindow((x, y) => found([y, x])),
+    place: null,
+  }));
+  const stops = scope?.stops;
+  useEffect(() => (joins ? stops?.join(stop) : undefined), [stops, stop, joins]);
+  const steps = !!scope && joins && scope.count > 1;
+  const withTab = useMemo(() => (steps ? [...(keys ?? []), ...TAB_KEYS] : keys), [steps, keys]);
+  const step = (pressed: ExtraKey) => {
+    if (!steps || pressed.key !== "Tab" || pressed.altKey || pressed.ctrlKey || pressed.metaKey) return false;
+    stops?.step(stop, !!pressed.shiftKey);
+    return true;
+  };
+  return { input, keys: withTab, step };
 }
