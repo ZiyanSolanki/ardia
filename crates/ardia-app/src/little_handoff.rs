@@ -496,10 +496,13 @@ mod mac {
         if !on_main_thread() || with(|h| h.returns.has_return(window)) != Some(true) {
             return;
         }
-        let key = coordinator.native_of_window(window).is_some_and(|native| {
+        let Some(key) = coordinator.native_of_window(window).map(|native| {
             let window = native as *mut AnyObject;
-            unsafe { msg_send![window, isKeyWindow] }
-        });
+            let key: bool = unsafe { msg_send![window, isKeyWindow] };
+            key
+        }) else {
+            return;
+        };
         let consent = crate::counted::token();
         with(|h| {
             h.returns.close_asked(window, key, Instant::now());

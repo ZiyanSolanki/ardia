@@ -188,11 +188,16 @@ pub fn reopened() {
     mac::reopened();
 }
 
-pub fn opened_from_link(native: usize) {
+pub fn opened_from_link(
+    coordinator: &crate::coordinator::AppCoordinator,
+    window: &ardia_state::WindowId,
+) {
     #[cfg(target_os = "macos")]
-    mac::opened_from_link(native);
+    if let Some(native) = coordinator.native_of_window(window) {
+        mac::opened_from_link(native);
+    }
     #[cfg(not(target_os = "macos"))]
-    let _ = native;
+    let _ = (coordinator, window);
 }
 
 #[cfg(target_os = "macos")]
@@ -380,7 +385,7 @@ mod mac {
         }
     }
 
-    pub fn opened_from_link(native: usize) {
+    pub(super) fn opened_from_link(native: usize) {
         if !on_main_thread() || !INSTALLED.get() || native == 0 {
             return;
         }
@@ -750,7 +755,7 @@ mod mac {
         restore(&placements, Some(&opened));
         let opened = Weak::from_retained(&opened);
         main_async(move || {
-            if with(|order| order.activation) != scheduled_in {
+            if with(|order| order.activation) != scheduled_in || !app_active() {
                 return;
             }
             let opened = opened.load();

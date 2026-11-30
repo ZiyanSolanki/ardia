@@ -96,7 +96,7 @@ unsafe extern "C" fn host_event(_: *mut c_void, json: *const c_char) {
             if let (crate::events::EngineEvent::OpenUrls { urls, .. }, Some(observer)) =
                 (&event, OPEN_URLS_OBSERVER.get())
             {
-                observer(urls);
+                shielded((), || observer(urls));
             }
             shared.bus.publish(event);
         }
