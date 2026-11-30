@@ -101,7 +101,7 @@ export function createTabStops(onCount: (count: number) => void): TabStops {
       const ordered = stops.map((stop, at) => ({ stop, at })).sort((a, b) => readsBefore(a.stop, b.stop) || a.at - b.at);
       const at = ordered.findIndex((entry) => entry.stop === from);
       if (at < 0 || ordered.length < 2) return;
-      ordered[(at + (back ? ordered.length - 1 : 1)) % ordered.length].stop.enter();
+      ordered[(at + (back ? ordered.length - 1 : 1)) % ordered.length]?.stop.enter();
       noteTabStep?.();
       relocate();
     },
