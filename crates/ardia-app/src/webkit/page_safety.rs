@@ -531,14 +531,20 @@ fn icon_data_url(app_path: &str) -> Option<String> {
 fn open_external(url: &str) {
     if background() {
         log::info!("[webkit] external URL (background mode, not opened)");
+        if crate::little_handoff::is_app_link(url) {
+            crate::little_handoff::app_link_opened();
+        }
         return;
     }
     let Some(target) = NSURL::URLWithString(&ns(url)) else {
         return;
     };
-    unsafe {
+    let opened: bool = unsafe {
         let workspace: Retained<AnyObject> = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
-        let _: bool = msg_send![&*workspace, openURL: &*target];
+        msg_send![&*workspace, openURL: &*target]
+    };
+    if opened && crate::little_handoff::is_app_link(url) {
+        crate::little_handoff::app_link_opened();
     }
 }
 
