@@ -3,7 +3,8 @@ import { getAnimatedStyle } from "react-native-reanimated";
 import { State } from "react-native-gesture-handler";
 import { fireGestureHandler, getByGestureTestId } from "react-native-gesture-handler/jest-utils";
 import { act, type ReactTestInstance } from "react-test-renderer";
-import { floatingSheetLayout, menuLayout, Sheet, SheetScrollView, sheetMaxHeight } from "../components/ui";
+import { concentricRadius, floatingSheetLayout, menuLayout, Sheet, SheetScrollView, sheetMaxHeight, tabsLayout } from "../components/ui";
+import { screenCornerRadius } from "../state/app/displayCorner";
 import { renderSurface, unmount } from "../../test/render/harness";
 
 const onAndroid = Platform.OS === "android" ? test : test.skip;
@@ -142,14 +143,14 @@ function floatingMenu(onDismiss: () => void, onExpand: () => void) {
   return root;
 }
 
-test("a floating sheet rests as the iPhone's medium card: inset 8 on the sides and bottom, 450 tall on an 873 high screen, every corner rounded, its rows pinned to its top", () => {
+test("a floating sheet rests as the iPhone's medium card: inset 8 on the sides and bottom, 450 tall on an 873 high screen, its bottom corners concentric with the screen's, its rows pinned to its top", () => {
   const root = floatingMenu(jest.fn(), jest.fn());
   const half = cardGeometry(root);
   expect(half.side).toBeCloseTo(floatingSheetLayout.inset, 1);
   expect(half.bottomInset).toBeCloseTo(floatingSheetLayout.inset, 1);
   expect(half.height).toBeCloseTo(WINDOW.height * floatingSheetLayout.halfShare, 0);
   expect(half.height).toBeCloseTo(450, 0);
-  expect(half.bottomRadius).toBeCloseTo(floatingSheetLayout.bottomRadius, 1);
+  expect(half.bottomRadius).toBeCloseTo(concentricRadius(screenCornerRadius(tabsLayout.displayCornerRadius), floatingSheetLayout.inset), 1);
   expect(half.topRadius).toBeCloseTo(36.5, 0);
   expect(half.rowsShift).toBe(0);
   const grabber = flat(byTestId(root, "sheetGrabber"));
